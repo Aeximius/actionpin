@@ -31,7 +31,7 @@ export default function OnboardingPage() {
           ))}
         </div>
         <Button asChild className="mt-6 bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
-          <Link href="/dashboard">Open overview</Link>
+          <Link href="/dashboard" prefetch={false}>Open overview</Link>
         </Button>
       </section>
     </main>

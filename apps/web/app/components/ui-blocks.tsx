@@ -1,6 +1,15 @@
 import Link from "next/link"
+import * as React from "react"
 import type { LucideIcon } from "lucide-react"
 
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow as ShadcnTableRow,
+} from "@workspace/ui/components/table"
 import { cn } from "@workspace/ui/lib/utils"
 
 export function PageHeader({
@@ -80,15 +89,21 @@ export function DataTable({
 }) {
   return (
     <div className="overflow-hidden rounded-md border border-[#d8d5c8] bg-[#fffdf6]">
-      <div
-        className="grid border-b border-[#d8d5c8] bg-[#efede4] px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#66705f]"
-        style={{ gridTemplateColumns: columns.join(" ") }}
-      >
-        {columns.map((column) => (
-          <span key={column}>{column}</span>
-        ))}
-      </div>
-      {children}
+      <Table>
+        <TableHeader className="bg-[#efede4]">
+          <ShadcnTableRow className="border-[#d8d5c8] hover:bg-[#efede4]">
+            {columns.map((column) => (
+              <TableHead
+                key={column}
+                className="h-9 px-4 text-xs font-semibold uppercase tracking-[0.12em] text-[#66705f]"
+              >
+                {column}
+              </TableHead>
+            ))}
+          </ShadcnTableRow>
+        </TableHeader>
+        <TableBody>{children}</TableBody>
+      </Table>
     </div>
   )
 }
@@ -96,27 +111,25 @@ export function DataTable({
 export function TableRow({
   href,
   children,
-  columns,
 }: {
   href?: string
   children: React.ReactNode
-  columns: string[]
 }) {
-  const className =
-    "grid items-center gap-3 border-b border-[#ece9dd] px-4 py-3 text-sm last:border-b-0 hover:bg-[#f7f3e7]"
-  const style = { gridTemplateColumns: columns.join(" ") }
-
-  if (href) {
-    return (
-      <Link href={href} className={className} style={style}>
-        {children}
-      </Link>
-    )
-  }
+  const cells = React.Children.toArray(children)
 
   return (
-    <div className={className} style={style}>
-      {children}
-    </div>
+    <ShadcnTableRow className="border-[#ece9dd] text-sm hover:bg-[#f7f3e7]">
+      {cells.map((cell, index) => (
+        <TableCell key={index} className="px-4 py-3">
+          {href ? (
+            <Link href={href} prefetch={false} className="block text-inherit">
+              {cell}
+            </Link>
+          ) : (
+            cell
+          )}
+        </TableCell>
+      ))}
+    </ShadcnTableRow>
   )
 }

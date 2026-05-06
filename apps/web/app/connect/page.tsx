@@ -25,7 +25,7 @@ export default function ConnectPage() {
               Permissions stay scoped to the selected accounts and repositories.
             </p>
             <Button asChild size="lg" className="mt-8 bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
-              <Link href="/onboarding">
+              <Link href="/onboarding" prefetch={false}>
                 <GitBranch className="size-4" />
                 Install GitHub App
               </Link>

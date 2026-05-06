@@ -7,7 +7,7 @@ import { AppShell } from "../../components/app-shell"
 import { DataTable, MetricTile, PageHeader, SeverityBadge, TableRow } from "../../components/ui-blocks"
 import { findings, repositories } from "../../lib/demo-data"
 
-const columns = ["1.2fr", "120px", "160px"]
+const columns = ["Rule", "Severity", "Workflow"]
 
 export default async function RepositoryDetailPage({
   params,
@@ -37,7 +37,7 @@ export default async function RepositoryDetailPage({
       <section className="mt-5">
         <DataTable columns={columns}>
           {findings.map((finding) => (
-            <TableRow key={finding.fingerprint} href={`/findings/${finding.fingerprint}`} columns={columns}>
+            <TableRow key={finding.fingerprint} href={`/findings/${finding.fingerprint}`}>
               <span className="font-medium">{finding.ruleKey}</span>
               <SeverityBadge severity={finding.severity} />
               <span className="text-[#66705f]">{finding.filePath}</span>

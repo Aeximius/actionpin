@@ -24,7 +24,7 @@ export default function Page() {
               ActionPin
             </Link>
             <Button asChild variant="outline" className="border-[#c9c4b2] bg-transparent">
-              <Link href="/dashboard">Dashboard</Link>
+              <Link href="/dashboard" prefetch={false}>Dashboard</Link>
             </Button>
           </nav>
 
@@ -42,13 +42,13 @@ export default function Page() {
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Button asChild size="lg" className="bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
-                <Link href="/connect">
+                <Link href="/connect" prefetch={false}>
                   <GitBranch className="size-4" />
                   Install GitHub App
                 </Link>
               </Button>
               <Button asChild size="lg" variant="outline" className="border-[#c9c4b2] bg-transparent">
-                <Link href="/findings">
+                <Link href="/findings" prefetch={false}>
                   View findings
                   <ArrowRight className="size-4" />
                 </Link>

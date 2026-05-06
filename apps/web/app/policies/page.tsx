@@ -3,7 +3,7 @@ import { defaultOrgPolicy } from "@workspace/types"
 import { AppShell } from "../components/app-shell"
 import { DataTable, PageHeader, SeverityBadge, TableRow } from "../components/ui-blocks"
 
-const columns = ["1.2fr", "120px", "120px", "120px"]
+const columns = ["Rule", "Severity", "Mode", "Fix"]
 
 export default function PoliciesPage() {
   return (
@@ -16,7 +16,7 @@ export default function PoliciesPage() {
       <section className="mt-5">
         <DataTable columns={columns}>
           {Object.entries(defaultOrgPolicy.rules).map(([ruleKey, policy]) => (
-            <TableRow key={ruleKey} columns={columns}>
+            <TableRow key={ruleKey}>
               <span className="font-medium">{ruleKey}</span>
               <SeverityBadge severity={policy.severity} />
               <span>{policy.mode}</span>

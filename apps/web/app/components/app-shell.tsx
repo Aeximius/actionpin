@@ -12,6 +12,8 @@ import {
 
 import { Button } from "@workspace/ui/components/button"
 
+import { SignOutButton } from "./sign-out-button"
+
 const navItems = [
   { href: "/dashboard", label: "Overview", icon: Gauge },
   { href: "/repositories", label: "Repos", icon: BookOpenCheck },
@@ -37,6 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={false}
                 className="flex h-9 items-center gap-2 rounded-md px-2 text-sm text-[#4f584d] hover:bg-[#e2dfd2] hover:text-[#20241f]"
               >
                 <item.icon className="size-4" />
@@ -45,11 +48,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
           <Button asChild className="mt-8 w-full bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
-            <Link href="/connect">
+            <Link href="/connect" prefetch={false}>
               <GitBranch className="size-4" />
               Install App
             </Link>
           </Button>
+          <SignOutButton />
         </aside>
         <section className="min-w-0 px-4 py-5 sm:px-6 lg:px-8">{children}</section>
       </div>
