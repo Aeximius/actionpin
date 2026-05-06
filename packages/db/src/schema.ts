@@ -1,0 +1,293 @@
+import { relations, sql } from "drizzle-orm"
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core"
+
+export const membershipRoleEnum = pgEnum("membership_role", [
+  "owner",
+  "admin",
+  "viewer",
+])
+export const installationStatusEnum = pgEnum("installation_status", [
+  "active",
+  "deleted",
+  "suspended",
+])
+export const planEnum = pgEnum("plan", ["free", "starter", "team"])
+export const billingStatusEnum = pgEnum("billing_status", [
+  "none",
+  "trialing",
+  "active",
+  "past_due",
+  "canceled",
+  "inactive",
+])
+export const scanTriggerEnum = pgEnum("scan_trigger", [
+  "installation",
+  "manual",
+  "push",
+  "pull_request",
+  "scheduled",
+])
+export const scanStatusEnum = pgEnum("scan_status", [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+])
+export const severityEnum = pgEnum("severity", [
+  "low",
+  "medium",
+  "high",
+  "critical",
+])
+export const findingStatusEnum = pgEnum("finding_status", [
+  "open",
+  "fixed",
+  "muted",
+  "obsolete",
+])
+export const fixPullRequestStatusEnum = pgEnum("fix_pull_request_status", [
+  "open",
+  "merged",
+  "closed",
+  "failed",
+])
+
+const timestamps = {
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  githubUserId: bigint("github_user_id", { mode: "number" }).notNull().unique(),
+  email: text("email").notNull(),
+  name: text("name").notNull(),
+  avatarUrl: text("avatar_url"),
+  ...timestamps,
+})
+
+export const organizations = pgTable(
+  "organizations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    githubAccountId: bigint("github_account_id", { mode: "number" }).notNull(),
+    githubLogin: text("github_login").notNull(),
+    displayName: text("display_name").notNull(),
+    plan: planEnum("plan").notNull().default("free"),
+    billingStatus: billingStatusEnum("billing_status").notNull().default("none"),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("organizations_github_account_id_idx").on(table.githubAccountId)]
+)
+
+export const organizationMemberships = pgTable("organization_memberships", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  role: membershipRoleEnum("role").notNull(),
+  ...timestamps,
+})
+
+export const installations = pgTable(
+  "installations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    githubInstallationId: bigint("github_installation_id", { mode: "number" }).notNull(),
+    githubAccountType: text("github_account_type").notNull(),
+    status: installationStatusEnum("status").notNull().default("active"),
+    installedAt: timestamp("installed_at", { withTimezone: true }).notNull(),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("installations_github_installation_id_idx").on(
+      table.githubInstallationId
+    ),
+  ]
+)
+
+export const repositories = pgTable(
+  "repositories",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    installationId: uuid("installation_id").notNull().references(() => installations.id),
+    githubRepoId: bigint("github_repo_id", { mode: "number" }).notNull(),
+    ownerLogin: text("owner_login").notNull(),
+    name: text("name").notNull(),
+    fullName: text("full_name").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    isPrivate: boolean("is_private").notNull().default(false),
+    isArchived: boolean("is_archived").notNull().default(false),
+    isDisabled: boolean("is_disabled").notNull().default(false),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("repositories_github_repo_id_idx").on(table.githubRepoId),
+  ]
+)
+
+export const workflows = pgTable(
+  "workflows",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+    path: text("path").notNull(),
+    latestBlobSha: text("latest_blob_sha"),
+    latestCommitSha: text("latest_commit_sha"),
+    lastScannedAt: timestamp("last_scanned_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("workflows_repository_id_path_idx").on(
+      table.repositoryId,
+      table.path
+    ),
+  ]
+)
+
+export const scans = pgTable(
+  "scans",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+    triggerType: scanTriggerEnum("trigger_type").notNull(),
+    status: scanStatusEnum("status").notNull().default("queued"),
+    githubEventId: text("github_event_id"),
+    headSha: text("head_sha"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    errorMessage: text("error_message"),
+    ...timestamps,
+  },
+  (table) => [index("scans_repository_id_created_at_idx").on(table.repositoryId, table.createdAt)]
+)
+
+export const findings = pgTable(
+  "findings",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+    workflowId: uuid("workflow_id").references(() => workflows.id),
+    scanId: uuid("scan_id").references(() => scans.id),
+    ruleKey: text("rule_key").notNull(),
+    severity: severityEnum("severity").notNull(),
+    status: findingStatusEnum("status").notNull().default("open"),
+    fingerprint: text("fingerprint").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    detailsMarkdown: text("details_markdown").notNull(),
+    filePath: text("file_path").notNull(),
+    lineStart: integer("line_start"),
+    lineEnd: integer("line_end"),
+    autofixSupported: boolean("autofix_supported").notNull().default(false),
+    autofixState: text("autofix_state"),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("findings_repository_id_fingerprint_idx").on(
+      table.repositoryId,
+      table.fingerprint
+    ),
+    index("findings_repository_id_status_severity_idx").on(
+      table.repositoryId,
+      table.status,
+      table.severity
+    ),
+  ]
+)
+
+export const fixPullRequests = pgTable("fix_pull_requests", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+  githubPrNumber: integer("github_pr_number").notNull(),
+  githubPrUrl: text("github_pr_url").notNull(),
+  branchName: text("branch_name").notNull(),
+  status: fixPullRequestStatusEnum("status").notNull().default("open"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  ...timestamps,
+})
+
+export const fixPullRequestFindings = pgTable("fix_pull_request_findings", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  fixPullRequestId: uuid("fix_pull_request_id").notNull().references(() => fixPullRequests.id),
+  findingId: uuid("finding_id").notNull().references(() => findings.id),
+  ...timestamps,
+})
+
+export const orgPolicies = pgTable("org_policies", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  policyJson: jsonb("policy_json").notNull(),
+  ...timestamps,
+})
+
+export const repoPolicyOverrides = pgTable("repo_policy_overrides", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+  overrideJson: jsonb("override_json").notNull(),
+  ...timestamps,
+})
+
+export const activityLogs = pgTable(
+  "activity_logs",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    repositoryId: uuid("repository_id").references(() => repositories.id),
+    actorType: text("actor_type").notNull(),
+    actorId: text("actor_id").notNull(),
+    eventType: text("event_type").notNull(),
+    metadataJson: jsonb("metadata_json").notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index("activity_logs_organization_id_created_at_idx").on(
+      table.organizationId,
+      table.createdAt
+    ),
+  ]
+)
+
+export const subscriptions = pgTable("subscriptions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  stripeCustomerId: text("stripe_customer_id").notNull(),
+  stripeSubscriptionId: text("stripe_subscription_id").notNull(),
+  plan: planEnum("plan").notNull(),
+  status: billingStatusEnum("status").notNull(),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }).notNull(),
+  ...timestamps,
+})
+
+export const organizationsRelations = relations(organizations, ({ many }) => ({
+  repositories: many(repositories),
+  installations: many(installations),
+  memberships: many(organizationMemberships),
+}))
+
+export const repositoriesRelations = relations(repositories, ({ many, one }) => ({
+  organization: one(organizations, {
+    fields: [repositories.organizationId],
+    references: [organizations.id],
+  }),
+  workflows: many(workflows),
+  scans: many(scans),
+  findings: many(findings),
+}))

@@ -1,0 +1,137 @@
+import type {
+  ActivityLogEntry,
+  DashboardOrgSummary,
+  RepositorySummary,
+  WorkflowFinding,
+} from "@workspace/types"
+
+export const orgSummary: DashboardOrgSummary = {
+  id: "org_demo",
+  githubLogin: "acme-labs",
+  displayName: "Acme Labs",
+  plan: "team",
+  billingStatus: "active",
+  riskScore: 62,
+  repoCount: 12,
+  privateRepoCount: 8,
+  findingsBySeverity: {
+    low: 2,
+    medium: 7,
+    high: 5,
+    critical: 1,
+  },
+  newFindingsThisWeek: 4,
+  openFixPrCount: 3,
+}
+
+export const repositories: RepositorySummary[] = [
+  {
+    id: "repo_demo",
+    fullName: "acme-labs/app",
+    defaultBranch: "main",
+    isPrivate: true,
+    isArchived: false,
+    riskScore: 48,
+    workflowCount: 6,
+    openFindings: 9,
+    scanStatus: "succeeded",
+    lastScannedAt: "2026-05-06T10:15:00.000Z",
+  },
+  {
+    id: "repo_api",
+    fullName: "acme-labs/api",
+    defaultBranch: "main",
+    isPrivate: true,
+    isArchived: false,
+    riskScore: 31,
+    workflowCount: 8,
+    openFindings: 14,
+    scanStatus: "running",
+    lastScannedAt: "2026-05-05T18:20:00.000Z",
+  },
+  {
+    id: "repo_docs",
+    fullName: "acme-labs/docs",
+    defaultBranch: "main",
+    isPrivate: false,
+    isArchived: false,
+    riskScore: 84,
+    workflowCount: 2,
+    openFindings: 1,
+    scanStatus: "succeeded",
+    lastScannedAt: "2026-05-06T08:35:00.000Z",
+  },
+]
+
+export const findings: WorkflowFinding[] = [
+  {
+    ruleKey: "unpinned-third-party-action",
+    title: "Third-party action is not pinned to a full commit SHA",
+    severity: "high",
+    status: "open",
+    fingerprint: "demo_unpinned",
+    summary: "release.yml uses vendor/deploy-action@v1.",
+    detailsMarkdown:
+      "Mutable tags can be retargeted upstream. Pin this action to a reviewed commit SHA.",
+    filePath: ".github/workflows/release.yml",
+    lineStart: 19,
+    lineEnd: 19,
+    offendingSnippet: "- uses: vendor/deploy-action@v1",
+    autofixSupported: true,
+    recommendedFix: "Resolve v1 to a full SHA and replace the mutable reference.",
+    semanticLocation: "uses:vendor/deploy-action@v1",
+  },
+  {
+    ruleKey: "risky-pull-request-target",
+    title: "pull_request_target combines privileged context with untrusted code",
+    severity: "high",
+    status: "open",
+    fingerprint: "demo_pr_target",
+    summary: "triage.yml checks out pull request head code in a privileged context.",
+    detailsMarkdown:
+      "Split untrusted code execution into pull_request and keep privileged comments or labels in a separate workflow.",
+    filePath: ".github/workflows/triage.yml",
+    lineStart: 3,
+    lineEnd: 12,
+    offendingSnippet: "on: pull_request_target",
+    autofixSupported: false,
+    recommendedFix: "Avoid executing PR-controlled code under pull_request_target.",
+    semanticLocation: "on.pull_request_target",
+  },
+  {
+    ruleKey: "missing-explicit-permissions",
+    title: "Workflow does not declare explicit token permissions",
+    severity: "medium",
+    status: "open",
+    fingerprint: "demo_permissions",
+    summary: "ci.yml has no workflow-level permissions block.",
+    detailsMarkdown:
+      "Explicit permissions make token scope reviewable and prevent defaults from drifting broader than expected.",
+    filePath: ".github/workflows/ci.yml",
+    lineStart: null,
+    lineEnd: null,
+    offendingSnippet: null,
+    autofixSupported: true,
+    recommendedFix: "Add permissions: contents: read at workflow level.",
+    semanticLocation: "workflow.permissions",
+  },
+]
+
+export const activity: ActivityLogEntry[] = [
+  {
+    id: "act_1",
+    eventType: "scan.completed",
+    actorType: "worker",
+    repositoryName: "acme-labs/app",
+    message: "Manual scan completed with 2 new high-severity findings.",
+    createdAt: "2026-05-06T10:15:00.000Z",
+  },
+  {
+    id: "act_2",
+    eventType: "fix_pr.opened",
+    actorType: "actionpin",
+    repositoryName: "acme-labs/docs",
+    message: "Opened remediation PR for missing explicit permissions.",
+    createdAt: "2026-05-05T18:20:00.000Z",
+  },
+]

@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "license": "PROPRIETARY",
+  "scripts": {
+    "build": "echo \"no build\"",
+    "lint": "echo \"no lint\"",
+    "test": "echo \"no tests\"",
+    "typecheck": "echo \"no typecheck\""
+  },
   "publishConfig": {
     "access": "public"
   }

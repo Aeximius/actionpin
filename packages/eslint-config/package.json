@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "type": "module",
   "private": true,
+  "scripts": {
+    "build": "echo \"no build\"",
+    "lint": "echo \"no lint\"",
+    "test": "echo \"no tests\"",
+    "typecheck": "echo \"no typecheck\""
+  },
   "exports": {
     "./base": "./base.js",
     "./next-js": "./next.js",

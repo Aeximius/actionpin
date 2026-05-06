@@ -1,5 +1,5 @@
 {
-  "name": "ActionPin",
+  "name": "actionpin",
   "version": "0.0.1",
   "private": true,
   "scripts": {
@@ -7,13 +7,17 @@
     "dev": "turbo dev",
     "lint": "turbo lint",
     "format": "turbo format",
+    "test": "pnpm -r --if-present test",
     "typecheck": "turbo typecheck"
   },
   "devDependencies": {
     "@workspace/eslint-config": "workspace:*",
     "@workspace/typescript-config": "workspace:*",
+    "next": "16.1.6",
     "prettier": "^3.8.1",
     "prettier-plugin-tailwindcss": "^0.7.2",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "turbo": "^2.8.17",
     "typescript": "5.9.3"
   },

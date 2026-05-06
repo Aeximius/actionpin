@@ -1,0 +1,27 @@
+{
+  "name": "@workspace/queue",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@workspace/types": "workspace:*",
+    "bullmq": "^5.66.0",
+    "ioredis": "^5.8.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@workspace/eslint-config": "workspace:*",
+    "@workspace/typescript-config": "workspace:*",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.17"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

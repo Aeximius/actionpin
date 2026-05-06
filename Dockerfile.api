@@ -1,0 +1,26 @@
+FROM node:22-slim
+
+ENV BUN_INSTALL=/usr/local/bun
+ENV PATH=/usr/local/bun/bin:$PATH
+ENV NODE_ENV=production
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+  && curl -fsSL https://bun.sh/install | bash \
+  && corepack enable \
+  && corepack prepare pnpm@9.15.9 --activate \
+  && apt-get clean \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
+COPY apps ./apps
+COPY packages ./packages
+
+RUN pnpm install --frozen-lockfile --prod=false
+RUN pnpm --filter api build
+
+EXPOSE 4000
+
+CMD ["bun", "apps/api/src/server.ts"]

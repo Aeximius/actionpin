@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  applySupportedFixes,
+  generateFindingFingerprint,
+  scanWorkflow,
+} from "../index.js"
+
+const repositoryId = "repo_123"
+const workflowPath = ".github/workflows/release.yml"
+
+describe("scanWorkflow", () => {
+  it("detects unpinned third-party actions, overbroad permissions, missing explicit permissions, and risky pull_request_target", () => {
+    const yaml = `name: Release
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+permissions: write-all
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.event.pull_request.head.sha }}
+      - uses: acme/deploy-action@v1
+      - run: echo "\${{ github.event.pull_request.title }}"
+`
+
+    const findings = scanWorkflow({
+      repositoryId,
+      path: workflowPath,
+      content: yaml,
+    })
+
+    expect(findings.map((finding) => finding.ruleKey)).toEqual(
+      expect.arrayContaining([
+        "unpinned-third-party-action",
+        "overbroad-permissions",
+        "risky-pull-request-target",
+        "unsafe-shell-interpolation",
+        "untrusted-actions-in-privileged-jobs",
+      ])
+    )
+    expect(
+      findings.find(
+        (finding) => finding.ruleKey === "unpinned-third-party-action"
+      )
+    ).toMatchObject({
+      severity: "high",
+      autofixSupported: true,
+      filePath: workflowPath,
+      title: "Third-party action is not pinned to a full commit SHA",
+    })
+  })
+
+  it("reports missing explicit permissions for workflows without a permissions block", () => {
+    const yaml = `name: CI
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v5
+      - uses: vendor/cache-action@main
+`
+
+    const findings = scanWorkflow({
+      repositoryId,
+      path: workflowPath,
+      content: yaml,
+    })
+
+    expect(findings.map((finding) => finding.ruleKey)).toEqual(
+      expect.arrayContaining([
+        "missing-explicit-permissions",
+        "unpinned-third-party-action",
+      ])
+    )
+  })
+
+  it("generates stable fingerprints for the same semantic issue", () => {
+    const first = generateFindingFingerprint({
+      repositoryId,
+      workflowPath,
+      ruleKey: "missing-explicit-permissions",
+      semanticLocation: "workflow",
+    })
+    const second = generateFindingFingerprint({
+      repositoryId,
+      workflowPath,
+      ruleKey: "missing-explicit-permissions",
+      semanticLocation: "workflow",
+    })
+
+    expect(first).toBe(second)
+    expect(first).toHaveLength(64)
+  })
+})
+
+describe("applySupportedFixes", () => {
+  it("adds read-only permissions without reformatting the rest of the workflow", () => {
+    const yaml = `name: CI
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pnpm test
+`
+
+    const result = applySupportedFixes({
+      content: yaml,
+      findings: scanWorkflow({
+        repositoryId,
+        path: workflowPath,
+        content: yaml,
+      }),
+      resolvedActionShas: {},
+    })
+
+    expect(result.changed).toBe(true)
+    expect(result.content).toContain("permissions:\n  contents: read\n")
+    expect(result.content).toContain("      - run: pnpm test")
+  })
+
+  it("pins third-party action refs only when a resolved SHA is supplied", () => {
+    const yaml = `name: CI
+on: [push]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: vendor/cache-action@v1
+`
+    const findings = scanWorkflow({
+      repositoryId,
+      path: workflowPath,
+      content: yaml,
+    })
+
+    const unresolved = applySupportedFixes({
+      content: yaml,
+      findings,
+      resolvedActionShas: {},
+    })
+    const resolved = applySupportedFixes({
+      content: yaml,
+      findings,
+      resolvedActionShas: {
+        "vendor/cache-action@v1":
+          "0123456789abcdef0123456789abcdef01234567",
+      },
+    })
+
+    expect(unresolved.changed).toBe(false)
+    expect(resolved.content).toContain(
+      "vendor/cache-action@0123456789abcdef0123456789abcdef01234567"
+    )
+  })
+})
