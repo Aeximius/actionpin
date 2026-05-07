@@ -3,12 +3,14 @@ import {
   activityLogs,
   and,
   asc,
+  authAccounts,
   createDb,
   desc,
   eq,
   findings as dbFindings,
   fixPullRequests,
   inArray,
+  installations,
   organizationMemberships,
   organizations,
   orgPolicies,
@@ -23,6 +25,11 @@ import {
   evaluateAiAvailability,
   hashAiInput,
 } from "@workspace/ai"
+import {
+  createAppOctokit,
+  createInstallationOctokit,
+  type GitHubAppConfig,
+} from "@workspace/github"
 import {
   type AiArtifactView,
   type AiAvailability,
@@ -62,6 +69,20 @@ type CurrentOrganization = {
 
 type Severity = "low" | "medium" | "high" | "critical"
 
+type GitHubUserProfile = {
+  id: number
+  login: string
+  email: string | null
+  name: string | null
+  avatarUrl: string | null
+}
+
+type CompletedInstallation = {
+  organizationId: string
+  installationId: string
+  repositoryCount: number
+}
+
 function getRequiredEnv(name: string): string {
   const value = process.env[name]
 
@@ -72,11 +93,30 @@ function getRequiredEnv(name: string): string {
   return value
 }
 
+function getRequiredEnvWithFallback(primaryName: string, fallbackName: string) {
+  return process.env[primaryName] ?? getRequiredEnv(fallbackName)
+}
+
 function getAppDb() {
   const globalForDb = globalThis as AppDbGlobal
 
   globalForDb.actionPinAppDb ??= createDb(getRequiredEnv("DATABASE_URL"))
   return globalForDb.actionPinAppDb.db
+}
+
+function getGitHubAppConfig(): GitHubAppConfig {
+  return {
+    appId: getRequiredEnv("GITHUB_APP_ID"),
+    clientId: getRequiredEnvWithFallback(
+      "GITHUB_APP_CLIENT_ID",
+      "GITHUB_OAUTH_CLIENT_ID"
+    ),
+    clientSecret: getRequiredEnvWithFallback(
+      "GITHUB_APP_CLIENT_SECRET",
+      "GITHUB_OAUTH_CLIENT_SECRET"
+    ),
+    privateKey: getRequiredEnv("GITHUB_APP_PRIVATE_KEY"),
+  }
 }
 
 export async function getDashboardData(userEmail: string) {
@@ -231,6 +271,233 @@ export async function getOnboardingData(userEmail: string) {
 
 export async function hasCurrentOrganization(userEmail: string) {
   return (await getCurrentOrganization(userEmail)) !== null
+}
+
+export async function completeGitHubInstallation({
+  authUserId,
+  fallbackEmail,
+  fallbackName,
+  fallbackAvatarUrl,
+  githubUser,
+  githubInstallationId,
+}: {
+  authUserId: string
+  fallbackEmail: string
+  fallbackName: string
+  fallbackAvatarUrl: string | null | undefined
+  githubUser: GitHubUserProfile
+  githubInstallationId: number
+}): Promise<CompletedInstallation> {
+  const db = getAppDb()
+  const appConfig = getGitHubAppConfig()
+  const appOctokit = createAppOctokit({ appConfig })
+  const [{ data: installation }, installationOctokit] = await Promise.all([
+    appOctokit.request("GET /app/installations/{installation_id}", {
+      installation_id: githubInstallationId,
+    }),
+    Promise.resolve(
+      createInstallationOctokit({
+        appConfig,
+        installationId: githubInstallationId,
+      })
+    ),
+  ])
+  const account = installation.account
+
+  if (!account) {
+    throw new Error("GitHub installation is missing an account")
+  }
+
+  const accountLogin = "login" in account ? account.login : account.slug
+  const accountDisplayName =
+    "name" in account && account.name ? account.name : accountLogin
+
+  const [domainUser] = await db
+    .insert(users)
+    .values({
+      githubUserId: githubUser.id,
+      email: githubUser.email ?? fallbackEmail,
+      name: githubUser.name ?? fallbackName,
+      avatarUrl: githubUser.avatarUrl ?? fallbackAvatarUrl ?? null,
+    })
+    .onConflictDoUpdate({
+      target: users.githubUserId,
+      set: {
+        email: githubUser.email ?? fallbackEmail,
+        name: githubUser.name ?? fallbackName,
+        avatarUrl: githubUser.avatarUrl ?? fallbackAvatarUrl ?? null,
+        updatedAt: sql`now()`,
+      },
+    })
+    .returning({ id: users.id })
+
+  if (!domainUser) {
+    throw new Error("Could not create ActionPin user")
+  }
+
+  await db
+    .update(authAccounts)
+    .set({ accountId: String(githubUser.id), updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(authAccounts.userId, authUserId),
+        eq(authAccounts.providerId, "github")
+      )
+    )
+
+  const [organization] = await db
+    .insert(organizations)
+    .values({
+      githubAccountId: account.id,
+      githubLogin: accountLogin,
+      displayName: accountDisplayName,
+    })
+    .onConflictDoUpdate({
+      target: organizations.githubAccountId,
+      set: {
+        githubLogin: accountLogin,
+        displayName: accountDisplayName,
+        updatedAt: sql`now()`,
+      },
+    })
+    .returning({ id: organizations.id })
+
+  if (!organization) {
+    throw new Error("Could not create ActionPin organization")
+  }
+
+  const [installationRow] = await db
+    .insert(installations)
+    .values({
+      organizationId: organization.id,
+      githubInstallationId,
+      githubAccountType: installation.target_type,
+      status: "active",
+      installedAt: new Date(installation.created_at),
+    })
+    .onConflictDoUpdate({
+      target: installations.githubInstallationId,
+      set: {
+        organizationId: organization.id,
+        githubAccountType: installation.target_type,
+        status: "active",
+        suspendedAt: null,
+        updatedAt: sql`now()`,
+      },
+    })
+    .returning({ id: installations.id })
+
+  if (!installationRow) {
+    throw new Error("Could not create ActionPin installation")
+  }
+
+  const [existingMembership] = await db
+    .select({ id: organizationMemberships.id })
+    .from(organizationMemberships)
+    .where(
+      and(
+        eq(organizationMemberships.organizationId, organization.id),
+        eq(organizationMemberships.userId, domainUser.id)
+      )
+    )
+    .limit(1)
+
+  if (!existingMembership) {
+    await db.insert(organizationMemberships).values({
+      organizationId: organization.id,
+      userId: domainUser.id,
+      role: "owner",
+    })
+  }
+
+  const [existingPolicy] = await db
+    .select({ id: orgPolicies.id })
+    .from(orgPolicies)
+    .where(eq(orgPolicies.organizationId, organization.id))
+    .limit(1)
+
+  if (!existingPolicy) {
+    await db.insert(orgPolicies).values({
+      organizationId: organization.id,
+      policyJson: defaultOrgPolicy,
+    })
+  }
+
+  const githubRepositories = await installationOctokit.paginate(
+    "GET /installation/repositories",
+    { per_page: 100 }
+  )
+  const repositoryRows = await Promise.all(
+    githubRepositories.map(async (repository) => {
+      const [repositoryRow] = await db
+        .insert(repositories)
+        .values({
+          organizationId: organization.id,
+          installationId: installationRow.id,
+          githubRepoId: repository.id,
+          ownerLogin: repository.owner.login,
+          name: repository.name,
+          fullName: repository.full_name,
+          defaultBranch: repository.default_branch,
+          isPrivate: repository.private,
+          isArchived: repository.archived,
+          isDisabled: repository.disabled,
+          lastSyncedAt: sql`now()`,
+        })
+        .onConflictDoUpdate({
+          target: repositories.githubRepoId,
+          set: {
+            organizationId: organization.id,
+            installationId: installationRow.id,
+            ownerLogin: repository.owner.login,
+            name: repository.name,
+            fullName: repository.full_name,
+            defaultBranch: repository.default_branch,
+            isPrivate: repository.private,
+            isArchived: repository.archived,
+            isDisabled: repository.disabled,
+            lastSyncedAt: sql`now()`,
+            updatedAt: sql`now()`,
+          },
+        })
+        .returning({ id: repositories.id })
+
+      return repositoryRow
+    })
+  )
+
+  const syncedRepositoryRows = repositoryRows.filter(
+    (repository): repository is NonNullable<typeof repository> =>
+      repository !== undefined
+  )
+
+  if (syncedRepositoryRows.length > 0) {
+    await db.insert(scans).values(
+      syncedRepositoryRows.map((repository) => ({
+        repositoryId: repository.id,
+        triggerType: "installation" as const,
+        status: "queued" as const,
+      }))
+    )
+  }
+
+  await db.insert(activityLogs).values({
+    organizationId: organization.id,
+    actorType: "user",
+    actorId: domainUser.id,
+    eventType: "installation.synced",
+    metadataJson: {
+      message: `GitHub App installation synced for ${accountLogin}.`,
+      repositoryCount: syncedRepositoryRows.length,
+      githubInstallationId,
+    },
+  })
+
+  return {
+    organizationId: organization.id,
+    installationId: installationRow.id,
+    repositoryCount: syncedRepositoryRows.length,
+  }
 }
 
 export async function setOrganizationAiPrivateRepoOptIn({

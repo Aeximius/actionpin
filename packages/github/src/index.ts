@@ -47,6 +47,28 @@ export async function verifyWebhookSignature({
   return timingSafeEqual(expectedBuffer, actualBuffer)
 }
 
+function normalizePrivateKey(privateKey: string): string {
+  return privateKey
+    .replace(/^['"]|['"]$/gu, "")
+    .replace(/\\n/gu, "\n")
+}
+
+export function createAppOctokit({
+  appConfig,
+}: {
+  appConfig: GitHubAppConfig
+}): Octokit {
+  return new Octokit({
+    authStrategy: createAppAuth,
+    auth: {
+      appId: appConfig.appId,
+      privateKey: normalizePrivateKey(appConfig.privateKey),
+      clientId: appConfig.clientId,
+      clientSecret: appConfig.clientSecret,
+    },
+  })
+}
+
 export function createInstallationOctokit({
   appConfig,
   installationId,
@@ -54,15 +76,16 @@ export function createInstallationOctokit({
   appConfig: GitHubAppConfig
   installationId: number
 }): Octokit {
-  const auth = createAppAuth({
-    appId: appConfig.appId,
-    privateKey: appConfig.privateKey,
-    clientId: appConfig.clientId,
-    clientSecret: appConfig.clientSecret,
-    installationId,
+  return new Octokit({
+    authStrategy: createAppAuth,
+    auth: {
+      appId: appConfig.appId,
+      privateKey: normalizePrivateKey(appConfig.privateKey),
+      clientId: appConfig.clientId,
+      clientSecret: appConfig.clientSecret,
+      installationId,
+    },
   })
-
-  return new Octokit({ authStrategy: () => auth })
 }
 
 export function buildInstallUrl({

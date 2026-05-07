@@ -111,6 +111,9 @@ importers:
       '@workspace/db':
         specifier: workspace:^
         version: link:../../packages/db
+      '@workspace/github':
+        specifier: workspace:*
+        version: link:../../packages/github
       '@workspace/queue':
         specifier: workspace:*
         version: link:../../packages/queue

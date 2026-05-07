@@ -49,14 +49,14 @@ function buildRedirectUrl(request: NextRequest) {
   }
 
   if (installationId) {
-    const onboardingUrl = new URL("/onboarding", request.nextUrl.origin)
-    for (const key of ["installation_id", "setup_action"]) {
-      const value = request.nextUrl.searchParams.get(key)
-      if (value) {
-        onboardingUrl.searchParams.set(key, value)
-      }
-    }
-    return onboardingUrl
+    const installCallbackUrl = new URL(
+      "/api/auth/callback/github",
+      request.nextUrl.origin
+    )
+    request.nextUrl.searchParams.forEach((value, key) => {
+      installCallbackUrl.searchParams.set(key, value)
+    })
+    return installCallbackUrl
   }
 
   const authCallbackUrl = new URL(

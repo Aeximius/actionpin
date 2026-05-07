@@ -24,6 +24,12 @@ const disconnectedSteps = [
 
 type OnboardingStep = (typeof connectedSteps | typeof disconnectedSteps)[number]
 
+type OnboardingPageProps = {
+  searchParams?: Promise<{
+    error?: string | string[]
+  }>
+}
+
 function StepStatusIcon({ status }: Pick<OnboardingStep, "status">) {
   if (status === "done") {
     return <CheckCircle2 className="size-4 text-primary" />
@@ -85,6 +91,23 @@ function OnboardingAction({
   )
 }
 
+function OnboardingError({ error }: { error?: string }) {
+  if (!error) {
+    return null
+  }
+
+  const message =
+    error === "github_installation_incomplete"
+      ? "GitHub did not return a complete installation callback. Start the install again from ActionPin."
+      : "GitHub installation could not be finalized. Check the GitHub App callback URL and production environment variables, then try again."
+
+  return (
+    <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+      {message}
+    </div>
+  )
+}
+
 function OnboardingSteps({
   steps,
 }: {
@@ -127,14 +150,17 @@ function OnboardingPanel({
   )
 }
 
-export default async function OnboardingPage() {
+export default async function OnboardingPage({ searchParams }: OnboardingPageProps) {
   const session = await requirePageSession("/onboarding")
+  const params = await searchParams
+  const error = Array.isArray(params?.error) ? params.error[0] : params?.error
   const data = await getOnboardingData(session.user.email)
   const state = data ? "connected" : "disconnected"
 
   return (
     <main className="grid min-h-svh place-items-center bg-background px-4 text-foreground">
       <div className="w-full max-w-3xl space-y-5">
+        <OnboardingError error={error} />
         <OnboardingPanel state={state} />
         {data ? (
           <AiSettingsPanel

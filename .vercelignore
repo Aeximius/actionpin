@@ -1,0 +1,9 @@
+.env
+.env.*
+.next
+.turbo
+coverage
+node_modules
+apps/**/.next
+apps/**/node_modules
+packages/**/node_modules
