@@ -34,6 +34,7 @@ function isAllowedReturnOrigin(returnOrigin: string, currentOrigin: string) {
 function buildRedirectUrl(request: NextRequest) {
   const state = decodeGitHubInstallState(request.nextUrl.searchParams.get("state"))
   const returnOrigin = state?.returnOrigin
+  const installationId = request.nextUrl.searchParams.get("installation_id")
 
   if (
     returnOrigin &&
@@ -47,14 +48,25 @@ function buildRedirectUrl(request: NextRequest) {
     return callbackUrl
   }
 
-  const onboardingUrl = new URL("/onboarding", request.nextUrl.origin)
-  for (const key of ["installation_id", "setup_action"]) {
-    const value = request.nextUrl.searchParams.get(key)
-    if (value) {
-      onboardingUrl.searchParams.set(key, value)
+  if (installationId) {
+    const onboardingUrl = new URL("/onboarding", request.nextUrl.origin)
+    for (const key of ["installation_id", "setup_action"]) {
+      const value = request.nextUrl.searchParams.get(key)
+      if (value) {
+        onboardingUrl.searchParams.set(key, value)
+      }
     }
+    return onboardingUrl
   }
-  return onboardingUrl
+
+  const authCallbackUrl = new URL(
+    "/api/auth/callback/github",
+    request.nextUrl.origin
+  )
+  request.nextUrl.searchParams.forEach((value, key) => {
+    authCallbackUrl.searchParams.set(key, value)
+  })
+  return authCallbackUrl
 }
 
 export function GET(request: NextRequest) {

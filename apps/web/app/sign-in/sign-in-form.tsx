@@ -53,6 +53,8 @@ export function SignInForm({ githubEnabled, googleEnabled }: SignInFormProps) {
       await authClient.signIn.social({
         provider,
         callbackURL,
+        newUserCallbackURL: callbackURL,
+        errorCallbackURL: "/sign-in",
       })
     } catch {
       setErrorMessage(

@@ -82,7 +82,7 @@ function getSocialProviders(baseUrl: string) {
     providers.github = {
       clientId: process.env.GITHUB_OAUTH_CLIENT_ID,
       clientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET,
-      redirectURI: `${baseUrl}/api/auth/callback/github`,
+      redirectURI: `${baseUrl}/api/auth/github/callback`,
     }
   }
 
