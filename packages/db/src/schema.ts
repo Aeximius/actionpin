@@ -63,6 +63,19 @@ export const fixPullRequestStatusEnum = pgEnum("fix_pull_request_status", [
   "closed",
   "failed",
 ])
+export const aiArtifactTypeEnum = pgEnum("ai_artifact_type", [
+  "finding_explainer",
+  "remediation_plan",
+  "pr_review_summary",
+  "weekly_digest_summary",
+  "policy_recommendation",
+])
+export const aiArtifactStatusEnum = pgEnum("ai_artifact_status", [
+  "pending",
+  "ready",
+  "failed",
+  "stale",
+])
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -160,6 +173,7 @@ export const organizations = pgTable(
     displayName: text("display_name").notNull(),
     plan: planEnum("plan").notNull().default("free"),
     billingStatus: billingStatusEnum("billing_status").notNull().default("none"),
+    aiPrivateRepoOptIn: boolean("ai_private_repo_opt_in").notNull().default(false),
     ...timestamps,
   },
   (table) => [uniqueIndex("organizations_github_account_id_idx").on(table.githubAccountId)]
@@ -338,6 +352,38 @@ export const activityLogs = pgTable(
   ]
 )
 
+export const aiArtifacts = pgTable(
+  "ai_artifacts",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    repositoryId: uuid("repository_id").references(() => repositories.id),
+    findingId: uuid("finding_id").references(() => findings.id),
+    artifactType: aiArtifactTypeEnum("artifact_type").notNull(),
+    sourceKey: text("source_key").notNull(),
+    inputHash: text("input_hash").notNull(),
+    status: aiArtifactStatusEnum("status").notNull().default("pending"),
+    title: text("title"),
+    summary: text("summary"),
+    contentMarkdown: text("content_markdown"),
+    structuredJson: jsonb("structured_json").notNull(),
+    model: text("model"),
+    lastError: text("last_error"),
+    generatedAt: timestamp("generated_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("ai_artifacts_type_source_key_idx").on(
+      table.artifactType,
+      table.sourceKey
+    ),
+    index("ai_artifacts_organization_type_idx").on(
+      table.organizationId,
+      table.artifactType
+    ),
+  ]
+)
+
 export const subscriptions = pgTable("subscriptions", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: uuid("organization_id").notNull().references(() => organizations.id),
@@ -353,6 +399,7 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
   repositories: many(repositories),
   installations: many(installations),
   memberships: many(organizationMemberships),
+  aiArtifacts: many(aiArtifacts),
 }))
 
 export const repositoriesRelations = relations(repositories, ({ many, one }) => ({
@@ -363,4 +410,20 @@ export const repositoriesRelations = relations(repositories, ({ many, one }) => 
   workflows: many(workflows),
   scans: many(scans),
   findings: many(findings),
+  aiArtifacts: many(aiArtifacts),
+}))
+
+export const aiArtifactsRelations = relations(aiArtifacts, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [aiArtifacts.organizationId],
+    references: [organizations.id],
+  }),
+  repository: one(repositories, {
+    fields: [aiArtifacts.repositoryId],
+    references: [repositories.id],
+  }),
+  finding: one(findings, {
+    fields: [aiArtifacts.findingId],
+    references: [findings.id],
+  }),
 }))

@@ -1,39 +1,148 @@
 import Link from "next/link"
-import { CheckCircle2, Loader2 } from "lucide-react"
+import { CheckCircle2, CircleDashed } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
-const steps = [
+import { ProviderLogo } from "../components/provider-logo"
+import { getOnboardingData } from "../lib/data-access"
+import { requirePageSession } from "../lib/server-session"
+import { AiSettingsPanel } from "../policies/ai-settings-panel"
+
+const connectedSteps = [
   { label: "GitHub installation received", status: "done" },
   { label: "Repositories synced", status: "done" },
   { label: "Initial scans queued", status: "done" },
-  { label: "Workflow findings loading", status: "running" },
+  { label: "Workspace ready", status: "done" },
+] as const
+
+const disconnectedSteps = [
+  { label: "Signed in", status: "done" },
+  { label: "GitHub App installation", status: "pending" },
+  { label: "Repository sync", status: "pending" },
+  { label: "Initial scan", status: "pending" },
 ]
 
-export default function OnboardingPage() {
+type OnboardingStep = (typeof connectedSteps | typeof disconnectedSteps)[number]
+
+function StepStatusIcon({ status }: Pick<OnboardingStep, "status">) {
+  if (status === "done") {
+    return <CheckCircle2 className="size-4 text-primary" />
+  }
+
+  return <CircleDashed className="size-4 text-muted-foreground" />
+}
+
+const onboardingCopy = {
+  connected: {
+    eyebrow: "Workspace ready",
+    title: "ActionPin is ready",
+    description:
+      "Your connected workspace is available. Open the overview to review repositories, findings, policies, and activity.",
+  },
+  disconnected: {
+    eyebrow: "Connect GitHub",
+    title: "Install the GitHub App to create your workspace",
+    description:
+      "No GitHub organization is connected to this account yet. Install the app before opening the dashboard.",
+  },
+} as const
+
+const onboardingAction = {
+  connected: {
+    href: "/dashboard",
+    label: "Open overview",
+  },
+  disconnected: {
+    href: "/connect",
+    label: "Install GitHub App",
+  },
+} as const
+
+const onboardingSteps = {
+  connected: connectedSteps,
+  disconnected: disconnectedSteps,
+} as const
+
+function OnboardingAction({
+  state,
+}: {
+  state: keyof typeof onboardingAction
+}) {
+  const action = onboardingAction[state]
+
   return (
-    <main className="grid min-h-svh place-items-center bg-[#f6f5f0] px-4 text-[#20241f]">
-      <section className="w-full max-w-2xl rounded-md border border-[#d8d5c8] bg-[#fffdf6] p-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#66705f]">
-          First scan
-        </p>
-        <h1 className="mt-3 text-3xl font-semibold">ActionPin is preparing your workspace</h1>
-        <div className="mt-6 divide-y divide-[#ece9dd]">
-          {steps.map((step) => (
-            <div key={step.label} className="flex items-center justify-between py-3 text-sm">
-              <span>{step.label}</span>
-              {step.status === "done" ? (
-                <CheckCircle2 className="size-4 text-[#5b6f2d]" />
-              ) : (
-                <Loader2 className="size-4 animate-spin text-[#7b2f18]" />
-              )}
-            </div>
-          ))}
+    <Button
+      asChild
+      className="mt-6 bg-primary text-primary-foreground hover:bg-primary/80"
+    >
+      <Link href={action.href} prefetch={false}>
+        {state === "disconnected" ? (
+          <ProviderLogo provider="github" className="dark:invert-0" />
+        ) : null}
+        {action.label}
+      </Link>
+    </Button>
+  )
+}
+
+function OnboardingSteps({
+  steps,
+}: {
+  steps: readonly OnboardingStep[]
+}) {
+  return (
+    <div className="mt-6 divide-y divide-border">
+      {steps.map((step) => (
+        <div
+          key={step.label}
+          className="flex items-center justify-between py-3 text-sm"
+        >
+          <span>{step.label}</span>
+          <StepStatusIcon status={step.status} />
         </div>
-        <Button asChild className="mt-6 bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
-          <Link href="/dashboard" prefetch={false}>Open overview</Link>
-        </Button>
-      </section>
+      ))}
+    </div>
+  )
+}
+
+function OnboardingPanel({
+  state,
+}: {
+  state: keyof typeof onboardingCopy
+}) {
+  const copy = onboardingCopy[state]
+
+  return (
+    <section className="rounded-md border border-border bg-card p-5">
+      <p className="text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
+        {copy.eyebrow}
+      </p>
+      <h1 className="mt-3 text-3xl font-semibold">{copy.title}</h1>
+      <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
+        {copy.description}
+      </p>
+      <OnboardingSteps steps={onboardingSteps[state]} />
+      <OnboardingAction state={state} />
+    </section>
+  )
+}
+
+export default async function OnboardingPage() {
+  const session = await requirePageSession("/onboarding")
+  const data = await getOnboardingData(session.user.email)
+  const state = data ? "connected" : "disconnected"
+
+  return (
+    <main className="grid min-h-svh place-items-center bg-background px-4 text-foreground">
+      <div className="w-full max-w-3xl space-y-5">
+        <OnboardingPanel state={state} />
+        {data ? (
+          <AiSettingsPanel
+            aiSettings={data.aiSettings}
+            policyRecommendation={data.policyRecommendation}
+          />
+        ) : null}
+      </div>
     </main>
   )
 }

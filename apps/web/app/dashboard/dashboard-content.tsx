@@ -1,5 +1,7 @@
 "use client"
 
+import Link from "next/link"
+import type { ColumnDef } from "@tanstack/react-table"
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -9,11 +11,41 @@ import {
 } from "lucide-react"
 
 import { useDashboardQuery } from "@/lib/api-client"
+import type { WorkflowFinding } from "@workspace/types"
 import { Button } from "@workspace/ui/components/button"
 
-import { DataTable, MetricTile, PageHeader, SeverityBadge, TableRow } from "../components/ui-blocks"
+import { DataTable } from "../components/data-table"
+import { MetricTile, PageHeader, SeverityBadge } from "../components/ui-blocks"
 
-const findingColumns = ["Finding", "Severity", "Remediation"]
+const findingColumns: ColumnDef<WorkflowFinding>[] = [
+  {
+    accessorKey: "title",
+    header: "Finding",
+    cell: ({ row }) => (
+      <Link
+        href={`/findings/${row.original.fingerprint}`}
+        prefetch={false}
+        className="block font-medium text-inherit"
+      >
+        {row.original.title}
+      </Link>
+    ),
+  },
+  {
+    accessorKey: "severity",
+    header: "Severity",
+    cell: ({ row }) => <SeverityBadge severity={row.original.severity} />,
+  },
+  {
+    accessorKey: "autofixSupported",
+    header: "Remediation",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground">
+        {row.original.autofixSupported ? "Auto-fix ready" : "Manual review"}
+      </span>
+    ),
+  },
+]
 
 export function DashboardContent() {
   const { data, isPending, isError } = useDashboardQuery()
@@ -33,7 +65,7 @@ export function DashboardContent() {
         title={data.orgSummary.displayName}
         description="Posture summary across connected repositories, recent findings, open remediation PRs, and scan activity."
         action={
-          <Button className="bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
+          <Button className="bg-primary text-primary-foreground hover:bg-primary/80">
             Run org scan
           </Button>
         }
@@ -71,26 +103,22 @@ export function DashboardContent() {
         />
       </section>
       <section className="mt-5 grid gap-5 xl:grid-cols-[1.2fr_0.8fr]">
-        <DataTable columns={findingColumns}>
-          {data.findings.map((finding) => (
-            <TableRow key={finding.fingerprint} href={`/findings/${finding.fingerprint}`}>
-              <span className="font-medium">{finding.title}</span>
-              <SeverityBadge severity={finding.severity} />
-              <span className="text-[#66705f]">
-                {finding.autofixSupported ? "Auto-fix ready" : "Manual review"}
-              </span>
-            </TableRow>
-          ))}
-        </DataTable>
-        <div className="rounded-md border border-[#d8d5c8] bg-[#fffdf6] p-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#66705f]">
+        <DataTable
+          columns={findingColumns}
+          data={data.findings}
+          emptyMessage="No open findings."
+        />
+        <div className="rounded-md border border-border bg-card p-4">
+          <p className="text-xs font-semibold tracking-[0.14em] text-muted-foreground uppercase">
             Recent activity
           </p>
-          <div className="mt-3 divide-y divide-[#ece9dd]">
+          <div className="mt-3 divide-y divide-border">
             {data.activity.map((item) => (
               <div key={item.id} className="py-3 text-sm">
                 <p className="font-medium">{item.message}</p>
-                <p className="mt-1 text-[#66705f]">{item.repositoryName}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {item.repositoryName}
+                </p>
               </div>
             ))}
           </div>
@@ -102,7 +130,7 @@ export function DashboardContent() {
 
 function DashboardState({ message }: { message: string }) {
   return (
-    <div className="rounded-md border border-[#d8d5c8] bg-[#fffdf6] p-6 text-sm text-[#66705f]">
+    <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}
     </div>
   )

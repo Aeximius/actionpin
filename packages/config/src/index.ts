@@ -36,17 +36,27 @@ const observabilityEnvSchema = z.object({
   POSTHOG_HOST: z.string().url().optional(),
 })
 
+const aiEnvSchema = z.object({
+  AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+  ACTIONPIN_AI_MODEL_GENERAL: z.string().min(1).default("openai/gpt-5.4"),
+  ACTIONPIN_AI_MODEL_FAST: z.string().min(1).default("openai/gpt-5.4-mini"),
+})
+
 export const serverEnvSchema = sharedEnvSchema
   .merge(githubEnvSchema)
   .merge(commercialEnvSchema)
   .merge(observabilityEnvSchema)
+  .merge(aiEnvSchema)
 
 export const queueEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
-})
+}).merge(aiEnvSchema)
 
-export const githubWebhookEnvSchema = queueEnvSchema.extend({
+export const githubWebhookEnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  REDIS_URL: z.string().min(1),
   GITHUB_WEBHOOK_SECRET: z.string().min(1),
 })
 

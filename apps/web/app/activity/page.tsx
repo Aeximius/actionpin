@@ -1,10 +1,10 @@
 import { AppShell } from "../components/app-shell"
 import { PageHeader } from "../components/ui-blocks"
-import { requirePageSession } from "../lib/server-session"
+import { requireWorkspaceSession } from "../lib/server-session"
 import { ActivityTable } from "./activity-table"
 
 export default async function ActivityPage() {
-  await requirePageSession("/activity")
+  await requireWorkspaceSession("/activity")
 
   return (
     <AppShell>

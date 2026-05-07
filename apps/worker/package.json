@@ -12,7 +12,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@workspace/ai": "workspace:*",
     "@workspace/config": "workspace:*",
+    "@workspace/db": "workspace:*",
     "@workspace/github": "workspace:*",
     "@workspace/queue": "workspace:*",
     "@workspace/rules-engine": "workspace:*",

@@ -1,9 +1,9 @@
 import { AppShell } from "../components/app-shell"
-import { requirePageSession } from "../lib/server-session"
+import { requireWorkspaceSession } from "../lib/server-session"
 import { DashboardContent } from "./dashboard-content"
 
 export default async function DashboardPage() {
-  await requirePageSession("/dashboard")
+  await requireWorkspaceSession("/dashboard")
 
   return (
     <AppShell>

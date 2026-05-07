@@ -2,6 +2,12 @@ import { Queue } from "bullmq"
 import { Redis } from "ioredis"
 import { z } from "zod"
 
+import {
+  aiArtifactTypeSchema,
+  ruleKeySchema,
+  severitySchema,
+} from "@workspace/types"
+
 export const queueNames = {
   installationSync: "installation.sync",
   repoScan: "repo.scan",
@@ -9,6 +15,7 @@ export const queueNames = {
   fixPrCreate: "fix-pr.create",
   digestWeekly: "digest.weekly",
   repoRescanScheduled: "repo.rescan.scheduled",
+  aiGenerate: "ai.generate",
 } as const
 
 export const triggerTypeSchema = z.enum([
@@ -54,11 +61,91 @@ export const digestWeeklyPayloadSchema = z.object({
   organizationId: z.string().min(1),
 })
 
+const findingSummaryInputSchema = z.object({
+  title: z.string().min(1),
+  ruleKey: ruleKeySchema,
+  severity: severitySchema,
+  repository: z.string().min(1),
+  filePath: z.string().min(1),
+  summary: z.string().min(1),
+  autofixSupported: z.boolean(),
+})
+
+const workflowFindingInputSchema = z.object({
+  ruleKey: ruleKeySchema,
+  title: z.string().min(1),
+  severity: severitySchema,
+  status: z.enum(["open", "fixed", "muted", "obsolete"]),
+  fingerprint: z.string().min(1),
+  summary: z.string().min(1),
+  detailsMarkdown: z.string().min(1),
+  filePath: z.string().min(1),
+  lineStart: z.number().int().nullable(),
+  lineEnd: z.number().int().nullable(),
+  offendingSnippet: z.string().nullable(),
+  autofixSupported: z.boolean(),
+  recommendedFix: z.string().min(1),
+  semanticLocation: z.string().min(1),
+})
+
+export const aiGenerateRequestSchema = z.discriminatedUnion("artifactType", [
+  z.object({
+    artifactType: z.literal("finding_explainer"),
+    model: z.string().optional(),
+    finding: workflowFindingInputSchema,
+    repositoryFullName: z.string().min(1),
+    workflowSnippet: z.string().nullable(),
+  }),
+  z.object({
+    artifactType: z.literal("remediation_plan"),
+    model: z.string().optional(),
+    finding: workflowFindingInputSchema,
+    repositoryFullName: z.string().min(1),
+    workflowSnippet: z.string().nullable(),
+  }),
+  z.object({
+    artifactType: z.literal("pr_review_summary"),
+    model: z.string().optional(),
+    repositoryFullName: z.string().min(1),
+    pullRequestNumber: z.number().int().positive(),
+    changedWorkflowPaths: z.array(z.string()),
+    findingSummaries: z.array(findingSummaryInputSchema),
+    conclusion: z.enum(["success", "failure", "neutral"]),
+  }),
+  z.object({
+    artifactType: z.literal("weekly_digest_summary"),
+    model: z.string().optional(),
+    organizationName: z.string().min(1),
+    newFindingsCount: z.number().int().min(0),
+    resolvedFindingsCount: z.number().int().min(0),
+    openFixPrCount: z.number().int().min(0),
+    topFindings: z.array(findingSummaryInputSchema),
+  }),
+  z.object({
+    artifactType: z.literal("policy_recommendation"),
+    model: z.string().optional(),
+    organizationName: z.string().min(1),
+    findingsByRule: z.record(ruleKeySchema, z.number().int().min(0)),
+    currentPolicyModes: z.record(ruleKeySchema, z.string()),
+  }),
+])
+
+export const aiGeneratePayloadSchema = z.object({
+  organizationId: z.string().min(1),
+  repositoryId: z.string().min(1).nullable(),
+  findingId: z.string().min(1).nullable(),
+  artifactType: aiArtifactTypeSchema,
+  sourceKey: z.string().min(1),
+  request: aiGenerateRequestSchema,
+})
+
 export type InstallationSyncPayload = z.infer<typeof installationSyncPayloadSchema>
 export type RepoScanPayload = z.infer<typeof repoScanPayloadSchema>
 export type PrScanPayload = z.infer<typeof prScanPayloadSchema>
 export type FixPrCreatePayload = z.infer<typeof fixPrCreatePayloadSchema>
 export type DigestWeeklyPayload = z.infer<typeof digestWeeklyPayloadSchema>
+export type AiGenerateRequest = z.infer<typeof aiGenerateRequestSchema>
+export type AiGeneratePayload = z.infer<typeof aiGeneratePayloadSchema>
 
 export function createRedisConnection(redisUrl: string): Redis {
   return new Redis(redisUrl, {
@@ -98,6 +185,10 @@ export function createActionPinQueues(redisUrl: string) {
       defaultJobOptions,
     }),
     digestWeekly: new Queue<DigestWeeklyPayload>(queueNames.digestWeekly, {
+      connection,
+      defaultJobOptions,
+    }),
+    aiGenerate: new Queue<AiGeneratePayload>(queueNames.aiGenerate, {
       connection,
       defaultJobOptions,
     }),

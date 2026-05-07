@@ -19,7 +19,7 @@ export function SignOutButton() {
     <Button
       type="button"
       variant="outline"
-      className="mt-3 w-full justify-start border-[#d8d5c8] bg-transparent text-[#4f584d]"
+      className="w-full justify-start"
       onClick={handleSignOut}
     >
       <LogOut className="size-4" />

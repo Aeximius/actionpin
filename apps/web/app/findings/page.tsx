@@ -4,11 +4,11 @@ import { Button } from "@workspace/ui/components/button"
 
 import { AppShell } from "../components/app-shell"
 import { PageHeader } from "../components/ui-blocks"
-import { requirePageSession } from "../lib/server-session"
+import { requireWorkspaceSession } from "../lib/server-session"
 import { FindingsTable } from "./findings-table"
 
 export default async function FindingsPage() {
-  await requirePageSession("/findings")
+  await requireWorkspaceSession("/findings")
 
   return (
     <AppShell>
@@ -20,7 +20,7 @@ export default async function FindingsPage() {
       <section className="mt-5">
         <FindingsTable />
       </section>
-      <Button className="mt-5 bg-[#1f3d2b] text-[#e9f7a4] hover:bg-[#172d20]">
+      <Button className="mt-5 bg-primary text-primary-foreground hover:bg-primary/80">
         <GitPullRequestArrow className="size-4" />
         Create grouped fix PR
       </Button>

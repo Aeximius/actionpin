@@ -1,10 +1,49 @@
 "use client"
 
+import Link from "next/link"
+import type { ColumnDef } from "@tanstack/react-table"
+
 import { useRepositoriesQuery } from "@/lib/api-client"
+import type { RepositorySummary } from "@workspace/types"
 
-import { DataTable, TableRow } from "../components/ui-blocks"
+import { DataTable } from "../components/data-table"
 
-const columns = ["Repository", "Risk", "Workflows", "Status", "Findings"]
+const columns: ColumnDef<RepositorySummary>[] = [
+  {
+    accessorKey: "fullName",
+    header: "Repository",
+    cell: ({ row }) => (
+      <Link
+        href={`/repositories/${row.original.id}`}
+        prefetch={false}
+        className="block font-medium text-inherit"
+      >
+        {row.original.fullName}
+      </Link>
+    ),
+  },
+  {
+    accessorKey: "riskScore",
+    header: "Risk",
+  },
+  {
+    accessorKey: "workflowCount",
+    header: "Workflows",
+    cell: ({ row }) => `${row.original.workflowCount} workflows`,
+  },
+  {
+    accessorKey: "scanStatus",
+    header: "Status",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground">{row.original.scanStatus}</span>
+    ),
+  },
+  {
+    accessorKey: "openFindings",
+    header: "Findings",
+    cell: ({ row }) => `${row.original.openFindings} findings`,
+  },
+]
 
 export function RepositoriesTable() {
   const { data, isPending, isError } = useRepositoriesQuery()
@@ -18,23 +57,17 @@ export function RepositoriesTable() {
   }
 
   return (
-    <DataTable columns={columns}>
-      {data.repositories.map((repo) => (
-        <TableRow key={repo.id} href={`/repositories/${repo.id}`}>
-          <span className="font-medium">{repo.fullName}</span>
-          <span>{repo.riskScore}</span>
-          <span>{repo.workflowCount} workflows</span>
-          <span className="text-[#66705f]">{repo.scanStatus}</span>
-          <span>{repo.openFindings} findings</span>
-        </TableRow>
-      ))}
-    </DataTable>
+    <DataTable
+      columns={columns}
+      data={data.repositories}
+      emptyMessage="No repositories found."
+    />
   )
 }
 
 function TableState({ message }: { message: string }) {
   return (
-    <div className="rounded-md border border-[#d8d5c8] bg-[#fffdf6] p-6 text-sm text-[#66705f]">
+    <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}
     </div>
   )

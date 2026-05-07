@@ -1,10 +1,47 @@
 "use client"
 
+import Link from "next/link"
+import type { ColumnDef } from "@tanstack/react-table"
+
 import { useFindingsQuery } from "@/lib/api-client"
+import type { WorkflowFinding } from "@workspace/types"
 
-import { DataTable, SeverityBadge, TableRow } from "../components/ui-blocks"
+import { DataTable } from "../components/data-table"
+import { SeverityBadge } from "../components/ui-blocks"
 
-const columns = ["Finding", "Severity", "Workflow", "Remediation"]
+const columns: ColumnDef<WorkflowFinding>[] = [
+  {
+    accessorKey: "title",
+    header: "Finding",
+    cell: ({ row }) => (
+      <Link
+        href={`/findings/${row.original.fingerprint}`}
+        prefetch={false}
+        className="block font-medium text-inherit"
+      >
+        {row.original.title}
+      </Link>
+    ),
+  },
+  {
+    accessorKey: "severity",
+    header: "Severity",
+    cell: ({ row }) => <SeverityBadge severity={row.original.severity} />,
+  },
+  {
+    accessorKey: "filePath",
+    header: "Workflow",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground">{row.original.filePath}</span>
+    ),
+  },
+  {
+    accessorKey: "autofixSupported",
+    header: "Remediation",
+    cell: ({ row }) =>
+      row.original.autofixSupported ? "Auto-fix ready" : "Manual review",
+  },
+]
 
 export function FindingsTable() {
   const { data, isPending, isError } = useFindingsQuery()
@@ -18,22 +55,17 @@ export function FindingsTable() {
   }
 
   return (
-    <DataTable columns={columns}>
-      {data.findings.map((finding) => (
-        <TableRow key={finding.fingerprint} href={`/findings/${finding.fingerprint}`}>
-          <span className="font-medium">{finding.title}</span>
-          <SeverityBadge severity={finding.severity} />
-          <span className="text-[#66705f]">{finding.filePath}</span>
-          <span>{finding.autofixSupported ? "Auto-fix ready" : "Manual review"}</span>
-        </TableRow>
-      ))}
-    </DataTable>
+    <DataTable
+      columns={columns}
+      data={data.findings}
+      emptyMessage="No findings found."
+    />
   )
 }
 
 function TableState({ message }: { message: string }) {
   return (
-    <div className="rounded-md border border-[#d8d5c8] bg-[#fffdf6] p-6 text-sm text-[#66705f]">
+    <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}
     </div>
   )

@@ -1,11 +1,20 @@
-import { defaultOrgPolicy } from "@workspace/types"
+import { notFound } from "next/navigation"
 
 import { AppShell } from "../components/app-shell"
-import { DataTable, PageHeader, SeverityBadge, TableRow } from "../components/ui-blocks"
+import { PageHeader } from "../components/ui-blocks"
+import { getPolicyPageData } from "../lib/data-access"
+import { requireWorkspaceSession } from "../lib/server-session"
+import { AiSettingsPanel } from "./ai-settings-panel"
+import { PoliciesTable } from "./policies-table"
 
-const columns = ["Rule", "Severity", "Mode", "Fix"]
+export default async function PoliciesPage() {
+  const session = await requireWorkspaceSession("/policies")
+  const data = await getPolicyPageData(session.user.email)
 
-export default function PoliciesPage() {
+  if (!data) {
+    notFound()
+  }
+
   return (
     <AppShell>
       <PageHeader
@@ -14,16 +23,13 @@ export default function PoliciesPage() {
         description="All MVP rules are enabled by default, with repo overrides available for rollout, muting, severity, and blocking mode."
       />
       <section className="mt-5">
-        <DataTable columns={columns}>
-          {Object.entries(defaultOrgPolicy.rules).map(([ruleKey, policy]) => (
-            <TableRow key={ruleKey}>
-              <span className="font-medium">{ruleKey}</span>
-              <SeverityBadge severity={policy.severity} />
-              <span>{policy.mode}</span>
-              <span>{policy.autofixEnabled ? "auto-fix" : "manual"}</span>
-            </TableRow>
-          ))}
-        </DataTable>
+        <AiSettingsPanel
+          aiSettings={data.aiSettings}
+          policyRecommendation={data.policyRecommendation}
+        />
+      </section>
+      <section className="mt-5">
+        <PoliciesTable policy={data.policy} />
       </section>
     </AppShell>
   )

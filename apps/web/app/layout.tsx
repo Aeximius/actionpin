@@ -21,6 +21,10 @@ export const metadata: Metadata = {
   title: "ActionPin",
   description:
     "GitHub Actions hardening for small teams: scan workflows, explain risks, open safe remediation PRs, and block unsafe changes.",
+  icons: {
+    icon: "/logos/actionpin_logo.png",
+    apple: "/logos/actionpin_logo.png",
+  },
 }
 
 export default function RootLayout({
@@ -32,7 +36,12 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={cn("antialiased", fontMono.variable, "font-sans", fontSans.variable)}
+      className={cn(
+        "antialiased",
+        fontMono.variable,
+        "font-sans",
+        fontSans.variable
+      )}
     >
       <body>
         <ThemeProvider>

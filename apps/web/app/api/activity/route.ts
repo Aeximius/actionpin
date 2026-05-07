@@ -1,14 +1,23 @@
 import { NextResponse } from "next/server"
 
+import { getActivityData } from "../../lib/data-access"
 import { requireApiSession } from "../_lib/auth-guard"
-import { activity } from "../../lib/demo-data"
 
 export async function GET() {
-  const { response } = await requireApiSession()
+  const { response, session } = await requireApiSession()
 
   if (response) {
     return response
   }
 
-  return NextResponse.json({ activity })
+  const data = await getActivityData(session.user.email)
+
+  if (!data) {
+    return NextResponse.json(
+      { error: "Organization not found" },
+      { status: 404 }
+    )
+  }
+
+  return NextResponse.json(data)
 }

@@ -1,11 +1,10 @@
-import Link from "next/link"
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { Suspense } from "react"
-import { ShieldCheck } from "lucide-react"
 
 import { auth } from "@/lib/auth"
 
+import { AppBrand } from "../components/app-brand"
 import { SignInForm } from "./sign-in-form"
 
 function hasEnvPair(clientIdName: string, clientSecretName: string) {
@@ -21,40 +20,41 @@ export default async function SignInPage() {
     redirect("/dashboard")
   }
 
-  const githubEnabled = hasEnvPair("GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET")
+  const githubEnabled = hasEnvPair(
+    "GITHUB_OAUTH_CLIENT_ID",
+    "GITHUB_OAUTH_CLIENT_SECRET"
+  )
   const googleEnabled = hasEnvPair("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
 
   return (
-    <main className="min-h-svh bg-[#f6f5f0] text-[#20241f]">
+    <main className="min-h-svh bg-background text-foreground">
       <section className="mx-auto flex min-h-svh max-w-7xl flex-col px-4 py-5 sm:px-6 lg:px-8">
         <nav className="flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-sm font-semibold">
-            <span className="grid size-8 place-items-center rounded-md bg-[#1f3d2b] text-[#e9f7a4]">
-              <ShieldCheck className="size-4" />
-            </span>
-            ActionPin
-          </Link>
+          <AppBrand href="/" priority />
         </nav>
         <div className="grid flex-1 items-center gap-10 py-12 lg:grid-cols-[0.85fr_1fr]">
           <div className="max-w-xl">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#66705f]">
+            <p className="text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
               GitHub Actions hardening
             </p>
-            <h2 className="mt-5 text-4xl font-semibold leading-tight tracking-normal sm:text-5xl">
+            <h2 className="mt-5 text-4xl leading-tight font-semibold tracking-normal sm:text-5xl">
               Access workflow security posture with verified identity.
             </h2>
-            <p className="mt-5 text-lg leading-8 text-[#4f584d]">
-              ActionPin ties repository access, findings, policy changes, and remediation
-              actions to authenticated users.
+            <p className="mt-5 text-lg leading-8 text-muted-foreground">
+              ActionPin ties repository access, findings, policy changes, and
+              remediation actions to authenticated users.
             </p>
           </div>
           <div className="flex justify-center lg:justify-end">
             <Suspense
               fallback={
-                <div className="min-h-[520px] w-full max-w-md rounded-lg border border-[#d8d4c7] bg-white/80" />
+                <div className="min-h-[520px] w-full max-w-md rounded-lg border border-border bg-card" />
               }
             >
-              <SignInForm githubEnabled={githubEnabled} googleEnabled={googleEnabled} />
+              <SignInForm
+                githubEnabled={githubEnabled}
+                googleEnabled={googleEnabled}
+              />
             </Suspense>
           </div>
         </div>

@@ -12,6 +12,25 @@ export const billingStatusSchema = z.enum([
   "inactive",
 ])
 export const policyModeSchema = z.enum(["advisory", "warning", "blocking"])
+export const aiArtifactTypeSchema = z.enum([
+  "finding_explainer",
+  "remediation_plan",
+  "pr_review_summary",
+  "weekly_digest_summary",
+  "policy_recommendation",
+])
+export const aiArtifactStatusSchema = z.enum([
+  "pending",
+  "ready",
+  "failed",
+  "stale",
+])
+export const aiAvailabilityReasonSchema = z.enum([
+  "available",
+  "paid_plan_required",
+  "private_repo_opt_in_required",
+  "ai_disabled",
+])
 
 export const mvpRuleKeys = [
   "unpinned-third-party-action",
@@ -32,6 +51,9 @@ export type BillingPlan = z.infer<typeof billingPlanSchema>
 export type BillingStatus = z.infer<typeof billingStatusSchema>
 export type PolicyMode = z.infer<typeof policyModeSchema>
 export type RuleKey = z.infer<typeof ruleKeySchema>
+export type AiArtifactType = z.infer<typeof aiArtifactTypeSchema>
+export type AiArtifactStatus = z.infer<typeof aiArtifactStatusSchema>
+export type AiAvailabilityReason = z.infer<typeof aiAvailabilityReasonSchema>
 
 export interface RuleDefinition {
   ruleKey: RuleKey
@@ -179,6 +201,79 @@ export const repoPolicyOverrideSchema: z.ZodType<RepoPolicyOverride> = z.object(
   mutedFingerprints: z.array(z.string()),
   mutedWorkflowPaths: z.array(z.string()),
 })
+
+export const aiFindingExplainerSchema = z.object({
+  riskSummary: z.string().min(1),
+  whyItMatters: z.string().min(1),
+  blastRadius: z.string().min(1),
+  recommendedAction: z.string().min(1),
+  assumptions: z.array(z.string()),
+})
+
+export const aiRemediationPlanSchema = z.object({
+  likelyRisk: z.string().min(1),
+  manualSteps: z.array(z.string()).min(1),
+  validationSteps: z.array(z.string()).min(1),
+  confidence: z.enum(["low", "medium", "high"]),
+  assumptions: z.array(z.string()),
+})
+
+export const aiPrReviewSummarySchema = z.object({
+  summary: z.string().min(1),
+  riskChange: z.enum(["lower", "no_change", "higher", "unknown"]),
+  blockingReason: z.string().nullable(),
+  reviewNotes: z.array(z.string()),
+  recommendedNextSteps: z.array(z.string()),
+})
+
+export const aiWeeklyDigestSummarySchema = z.object({
+  executiveSummary: z.string().min(1),
+  topPriorities: z.array(z.object({
+    title: z.string().min(1),
+    repository: z.string().min(1),
+    severity: severitySchema,
+    reason: z.string().min(1),
+    actionType: z.enum(["quick_win", "manual_review", "regression"]),
+  })),
+  quickWins: z.array(z.string()),
+  manualReviewItems: z.array(z.string()),
+  regressions: z.array(z.string()),
+})
+
+export const aiPolicyRecommendationSchema = z.object({
+  summary: z.string().min(1),
+  recommendations: z.array(z.object({
+    ruleKey: ruleKeySchema,
+    suggestedSeverity: severitySchema,
+    suggestedMode: policyModeSchema,
+    rationale: z.string().min(1),
+    rolloutNote: z.string().min(1),
+  })),
+})
+
+export type AiFindingExplainer = z.infer<typeof aiFindingExplainerSchema>
+export type AiRemediationPlan = z.infer<typeof aiRemediationPlanSchema>
+export type AiPrReviewSummary = z.infer<typeof aiPrReviewSummarySchema>
+export type AiWeeklyDigestSummary = z.infer<typeof aiWeeklyDigestSummarySchema>
+export type AiPolicyRecommendation = z.infer<typeof aiPolicyRecommendationSchema>
+
+export interface AiArtifactView {
+  status: AiArtifactStatus | "unavailable"
+  summary: string | null
+  contentMarkdown: string | null
+  availabilityReason: AiAvailabilityReason
+  generatedAt: string | null
+}
+
+export interface AiAvailability {
+  enabled: boolean
+  reason: AiAvailabilityReason
+}
+
+export interface OrganizationAiSettings {
+  aiPrivateRepoOptIn: boolean
+  availability: AiAvailability
+}
 
 export interface DashboardOrgSummary {
   id: string

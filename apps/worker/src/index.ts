@@ -1,7 +1,10 @@
 import { Worker } from "bullmq"
 
 import { parseQueueEnvOrThrow } from "@workspace/config"
+import { createDb } from "@workspace/db"
 import {
+  aiGeneratePayloadSchema,
+  createActionPinQueues,
   createRedisConnection,
   digestWeeklyPayloadSchema,
   fixPrCreatePayloadSchema,
@@ -12,6 +15,7 @@ import {
 } from "@workspace/queue"
 
 import {
+  processAiGenerate,
   processDigestWeekly,
   processFixPrCreate,
   processInstallationSync,
@@ -21,6 +25,16 @@ import {
 
 const env = parseQueueEnvOrThrow()
 const connection = createRedisConnection(env.REDIS_URL)
+const queues = createActionPinQueues(env.REDIS_URL)
+const database = createDb(env.DATABASE_URL)
+const dependencies = {
+  db: database.db,
+  aiConfig: {
+    gatewayApiKey: env.AI_GATEWAY_API_KEY,
+    generalModel: env.ACTIONPIN_AI_MODEL_GENERAL,
+    fastModel: env.ACTIONPIN_AI_MODEL_FAST,
+  },
+}
 
 const workers = [
   new Worker(
@@ -30,12 +44,27 @@ const workers = [
   ),
   new Worker(
     queueNames.repoScan,
-    async (job) => processRepoScan(repoScanPayloadSchema.parse(job.data)),
+    async (job) => {
+      const result = await processRepoScan(
+        repoScanPayloadSchema.parse(job.data),
+        dependencies
+      )
+
+      await Promise.all(
+        result.aiJobs.map((aiJob) =>
+          queues.aiGenerate.add("ai.generate", aiJob, {
+            jobId: `${aiJob.artifactType}:${aiJob.sourceKey}`,
+          })
+        )
+      )
+
+      return result
+    },
     { connection, concurrency: 5 }
   ),
   new Worker(
     queueNames.prScan,
-    async (job) => processPrScan(prScanPayloadSchema.parse(job.data)),
+    async (job) => processPrScan(prScanPayloadSchema.parse(job.data), dependencies),
     { connection, concurrency: 5 }
   ),
   new Worker(
@@ -45,7 +74,13 @@ const workers = [
   ),
   new Worker(
     queueNames.digestWeekly,
-    async (job) => processDigestWeekly(digestWeeklyPayloadSchema.parse(job.data)),
+    async (job) =>
+      processDigestWeekly(digestWeeklyPayloadSchema.parse(job.data), dependencies),
+    { connection, concurrency: 2 }
+  ),
+  new Worker(
+    queueNames.aiGenerate,
+    async (job) => processAiGenerate(aiGeneratePayloadSchema.parse(job.data), dependencies),
     { connection, concurrency: 2 }
   ),
 ]

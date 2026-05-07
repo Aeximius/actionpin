@@ -1,10 +1,34 @@
 "use client"
 
+import type { ColumnDef } from "@tanstack/react-table"
+
 import { useActivityQuery } from "@/lib/api-client"
+import type { ActivityLogEntry } from "@workspace/types"
 
-import { DataTable, TableRow } from "../components/ui-blocks"
+import { DataTable } from "../components/data-table"
 
-const columns = ["Event", "Message", "Repository"]
+const columns: ColumnDef<ActivityLogEntry>[] = [
+  {
+    accessorKey: "eventType",
+    header: "Event",
+    cell: ({ row }) => (
+      <span className="font-medium">{row.original.eventType}</span>
+    ),
+  },
+  {
+    accessorKey: "message",
+    header: "Message",
+  },
+  {
+    accessorKey: "repositoryName",
+    header: "Repository",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground">
+        {row.original.repositoryName ?? "Organization"}
+      </span>
+    ),
+  },
+]
 
 export function ActivityTable() {
   const { data, isPending, isError } = useActivityQuery()
@@ -18,21 +42,17 @@ export function ActivityTable() {
   }
 
   return (
-    <DataTable columns={columns}>
-      {data.activity.map((entry) => (
-        <TableRow key={entry.id}>
-          <span className="font-medium">{entry.eventType}</span>
-          <span>{entry.message}</span>
-          <span className="text-[#66705f]">{entry.repositoryName}</span>
-        </TableRow>
-      ))}
-    </DataTable>
+    <DataTable
+      columns={columns}
+      data={data.activity}
+      emptyMessage="No activity found."
+    />
   )
 }
 
 function TableState({ message }: { message: string }) {
   return (
-    <div className="rounded-md border border-[#d8d5c8] bg-[#fffdf6] p-6 text-sm text-[#66705f]">
+    <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}
     </div>
   )
