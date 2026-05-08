@@ -19,4 +19,4 @@ export function createDb(databaseUrl: string) {
 }
 
 export * from "@workspace/db/schema"
-export { and, asc, desc, eq, inArray, sql } from "drizzle-orm"
+export { and, asc, desc, eq, inArray, not, or, sql } from "drizzle-orm"

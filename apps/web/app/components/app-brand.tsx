@@ -8,27 +8,31 @@ type AppBrandProps = {
   href?: string
   imageClassName?: string
   priority?: boolean
+  showText?: boolean
   textClassName?: string
 }
 
 function AppBrandContent({
   imageClassName,
   priority = false,
+  showText = true,
   textClassName,
 }: Omit<AppBrandProps, "className" | "href">) {
   return (
     <>
       <Image
-        src="/logos/actionpin_logo.png"
+        src="/logos/actionpin_logo.svg"
         alt="ActionPin"
         width={40}
         height={40}
         priority={priority}
-        className={cn("size-10 shrink-0", imageClassName)}
+        className={cn("h-10 w-auto shrink-0", imageClassName)}
       />
-      <span className={cn("text-sm font-semibold", textClassName)}>
-        ActionPin
-      </span>
+      {showText ? (
+        <span className={cn("text-sm font-semibold", textClassName)}>
+          ActionPin
+        </span>
+      ) : null}
     </>
   )
 }
@@ -38,6 +42,7 @@ export function AppBrand({
   href = "/",
   imageClassName,
   priority,
+  showText = true,
   textClassName,
 }: AppBrandProps) {
   return (
@@ -45,6 +50,7 @@ export function AppBrand({
       <AppBrandContent
         imageClassName={imageClassName}
         priority={priority}
+        showText={showText}
         textClassName={textClassName}
       />
     </Link>

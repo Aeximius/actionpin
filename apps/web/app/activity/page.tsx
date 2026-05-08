@@ -9,7 +9,6 @@ export default async function ActivityPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Activity log"
         title="Security workflow timeline"
         description="Webhook intake, scans, findings, policy changes, remediation PRs, billing events, and digest sends are logged here."
       />

@@ -1,10 +1,14 @@
 import Link from "next/link"
+import { redirect } from "next/navigation"
 import { CheckCircle2, CircleDashed } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
 import { ProviderLogo } from "../components/provider-logo"
-import { getOnboardingData } from "../lib/data-access"
+import {
+  getOnboardingData,
+  tryCompleteMissingGitHubInstallation,
+} from "../lib/data-access"
 import { requirePageSession } from "../lib/server-session"
 import { AiSettingsPanel } from "../policies/ai-settings-panel"
 
@@ -49,7 +53,7 @@ const onboardingCopy = {
     eyebrow: "Connect GitHub",
     title: "Install the GitHub App to create your workspace",
     description:
-      "No GitHub organization is connected to this account yet. Install the app before opening the dashboard.",
+      "No GitHub organization is connected to this account yet. If GitHub leaves you on its installation page after install, come back here and ActionPin will finish setup automatically.",
   },
 } as const
 
@@ -154,7 +158,27 @@ export default async function OnboardingPage({ searchParams }: OnboardingPagePro
   const session = await requirePageSession("/onboarding")
   const params = await searchParams
   const error = Array.isArray(params?.error) ? params.error[0] : params?.error
-  const data = await getOnboardingData(session.user.email)
+  let data = await getOnboardingData(session.user.email)
+
+  if (!data) {
+    try {
+      const completedInstallation = await tryCompleteMissingGitHubInstallation({
+        authUserId: session.user.id,
+        fallbackEmail: session.user.email,
+        fallbackName: session.user.name,
+        fallbackAvatarUrl: session.user.image,
+      })
+
+      if (completedInstallation) {
+        redirect("/onboarding?synced=1")
+      }
+    } catch (recoveryError) {
+      console.error("GitHub onboarding recovery failed", recoveryError)
+    }
+
+    data = await getOnboardingData(session.user.email)
+  }
+
   const state = data ? "connected" : "disconnected"
 
   return (

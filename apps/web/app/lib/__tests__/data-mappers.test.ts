@@ -114,10 +114,26 @@ describe("data mappers", () => {
     expect(activity).toEqual({
       id: "act_1",
       eventType: "scan.completed",
+      eventLabel: "Scan Completed",
       actorType: "worker",
       repositoryName: "actionpin/web",
       message: "Scan finished with one finding.",
       createdAt: "2026-05-06T08:00:00.000Z",
     })
+  })
+
+  it("formats known activity event types with user-facing labels", () => {
+    const activity = buildActivityLogEntry({
+      activity: {
+        id: "act_2",
+        eventType: "scan.succeeded",
+        actorType: "worker",
+        metadataJson: null,
+        createdAt: new Date("2026-05-06T08:00:00.000Z"),
+      },
+      repositoryName: "actionpin/web",
+    })
+
+    expect(activity.eventLabel).toBe("Scan completed")
   })
 })

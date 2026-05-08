@@ -17,9 +17,11 @@ import {
   repositories,
   scans,
   sql,
+  subscriptions,
   users,
   workflows,
 } from "@workspace/db"
+import Stripe from "stripe"
 import {
   buildAiSourceKey,
   evaluateAiAvailability,
@@ -28,8 +30,16 @@ import {
 import {
   createAppOctokit,
   createInstallationOctokit,
+  isWorkflowPath,
   type GitHubAppConfig,
 } from "@workspace/github"
+import {
+  createActionPinQueues,
+  queueJobId,
+  repoScanJobId,
+  type FixPrCreatePayload,
+  type RepoScanPayload,
+} from "@workspace/queue"
 import {
   type AiArtifactView,
   type AiAvailability,
@@ -37,6 +47,8 @@ import {
   defaultOrgPolicy,
   mvpRuleKeys,
   orgPolicySchema,
+  type RuleKey,
+  type RulePolicy,
   ruleKeySchema,
 } from "@workspace/types"
 
@@ -47,9 +59,15 @@ import {
   buildWorkflowFinding,
   emptySeverityCounts,
 } from "./data-mappers"
+import {
+  fetchGitHubUserOrganizations,
+  fetchGitHubUserProfile,
+  type GitHubUserProfile,
+} from "./github-user"
 
 type AppDbGlobal = typeof globalThis & {
   actionPinAppDb?: ReturnType<typeof createDb>
+  actionPinStripe?: Stripe
 }
 
 type CurrentOrganization = {
@@ -69,18 +87,31 @@ type CurrentOrganization = {
 
 type Severity = "low" | "medium" | "high" | "critical"
 
-type GitHubUserProfile = {
-  id: number
-  login: string
-  email: string | null
-  name: string | null
-  avatarUrl: string | null
-}
-
 type CompletedInstallation = {
   organizationId: string
   installationId: string
   repositoryCount: number
+}
+
+type BillingPayment = {
+  id: string
+  date: string
+  description: string
+  amount: string
+  status: "paid" | "failed" | "open" | "void" | "uncollectible" | "draft"
+  invoiceUrl: string | null
+}
+
+type BillingPaymentHistory = {
+  isAvailable: boolean
+  payments: BillingPayment[]
+}
+
+type GitHubInstallationCandidate = {
+  id: number
+  created_at: string
+  updated_at: string
+  suspended_at: string | null
 }
 
 function getRequiredEnv(name: string): string {
@@ -102,6 +133,23 @@ function getAppDb() {
 
   globalForDb.actionPinAppDb ??= createDb(getRequiredEnv("DATABASE_URL"))
   return globalForDb.actionPinAppDb.db
+}
+
+function getStripeClient() {
+  const stripeSecretKey = process.env.STRIPE_SECRET_KEY
+
+  if (!stripeSecretKey) {
+    return null
+  }
+
+  const globalForStripe = globalThis as AppDbGlobal
+  globalForStripe.actionPinStripe ??= new Stripe(stripeSecretKey)
+
+  return globalForStripe.actionPinStripe
+}
+
+function getAppUrl() {
+  return process.env.APP_URL ?? "http://localhost:3000"
 }
 
 function getGitHubAppConfig(): GitHubAppConfig {
@@ -158,6 +206,51 @@ export async function getDashboardData(userEmail: string) {
     orgSummary,
     findings,
     activity,
+  }
+}
+
+export async function getShellData(userEmail: string) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const db = getAppDb()
+  const [[domainUser], [activeInstallation]] = await Promise.all([
+    db
+      .select({
+        name: users.name,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(users)
+      .where(eq(users.email, userEmail))
+      .limit(1),
+    db
+      .select({ id: installations.id })
+      .from(installations)
+      .where(
+        and(
+          eq(installations.organizationId, organization.id),
+          eq(installations.status, "active")
+        )
+      )
+      .limit(1),
+  ])
+
+  return {
+    user: {
+      name: domainUser?.name ?? userEmail,
+      email: domainUser?.email ?? userEmail,
+      avatarUrl: domainUser?.avatarUrl ?? null,
+    },
+    organization: {
+      displayName: organization.displayName,
+      plan: organization.plan,
+      billingStatus: organization.billingStatus,
+    },
+    hasActiveInstallation: Boolean(activeInstallation),
   }
 }
 
@@ -460,7 +553,38 @@ export async function completeGitHubInstallation({
             updatedAt: sql`now()`,
           },
         })
-        .returning({ id: repositories.id })
+        .returning({
+          id: repositories.id,
+          installationId: repositories.installationId,
+          ownerLogin: repositories.ownerLogin,
+          name: repositories.name,
+          fullName: repositories.fullName,
+          defaultBranch: repositories.defaultBranch,
+        })
+
+      if (repositoryRow && !repository.archived && !repository.disabled) {
+        try {
+          await syncRepositoryWorkflows({
+            db,
+            installationOctokit,
+            repository: {
+              id: repositoryRow.id,
+              ownerLogin: repositoryRow.ownerLogin,
+              name: repositoryRow.name,
+              fullName: repositoryRow.fullName,
+              defaultBranch: repositoryRow.defaultBranch,
+            },
+          })
+        } catch (error) {
+          console.warn(
+            "GitHub workflow discovery failed during onboarding sync",
+            {
+              repository: repository.full_name,
+              error: error instanceof Error ? error.message : "Unknown error",
+            }
+          )
+        }
+      }
 
       return repositoryRow
     })
@@ -472,12 +596,57 @@ export async function completeGitHubInstallation({
   )
 
   if (syncedRepositoryRows.length > 0) {
-    await db.insert(scans).values(
-      syncedRepositoryRows.map((repository) => ({
-        repositoryId: repository.id,
-        triggerType: "installation" as const,
-        status: "queued" as const,
-      }))
+    const repositoriesToScan =
+      await filterRepositoriesWithoutInstallationScan(syncedRepositoryRows)
+
+    if (repositoriesToScan.length === 0) {
+      await db.insert(activityLogs).values({
+        organizationId: organization.id,
+        actorType: "user",
+        actorId: domainUser.id,
+        eventType: "installation.synced",
+        metadataJson: {
+          message: `GitHub App installation re-synced for ${accountLogin}.`,
+          repositoryCount: syncedRepositoryRows.length,
+          scanCount: 0,
+          githubInstallationId,
+        },
+      })
+
+      return {
+        organizationId: organization.id,
+        installationId: installationRow.id,
+        repositoryCount: syncedRepositoryRows.length,
+      }
+    }
+
+    const scanRows = await db
+      .insert(scans)
+      .values(
+        repositoriesToScan.map((repository) => ({
+          repositoryId: repository.id,
+          triggerType: "installation" as const,
+          status: "queued" as const,
+        }))
+      )
+      .returning({
+        id: scans.id,
+        repositoryId: scans.repositoryId,
+      })
+
+    await enqueueRepositoryScans(
+      scanRows.map((scan) => {
+        const repository = syncedRepositoryRows.find(
+          (candidate) => candidate.id === scan.repositoryId
+        )
+
+        return {
+          repositoryId: scan.repositoryId,
+          scanId: scan.id,
+          installationId: repository?.installationId ?? installationRow.id,
+          triggerType: "installation" as const,
+        }
+      })
     )
   }
 
@@ -498,6 +667,297 @@ export async function completeGitHubInstallation({
     installationId: installationRow.id,
     repositoryCount: syncedRepositoryRows.length,
   }
+}
+
+async function syncRepositoryWorkflows({
+  db,
+  installationOctokit,
+  repository,
+}: {
+  db: ReturnType<typeof getAppDb>
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: {
+    id: string
+    ownerLogin: string
+    name: string
+    fullName: string
+    defaultBranch: string
+  }
+}) {
+  const workflowFiles = await listWorkflowFiles({
+    installationOctokit,
+    repository,
+  })
+
+  for (const workflowFile of workflowFiles) {
+    await db
+      .insert(workflows)
+      .values({
+        repositoryId: repository.id,
+        path: workflowFile.path,
+        latestBlobSha: workflowFile.sha,
+      })
+      .onConflictDoUpdate({
+        target: [workflows.repositoryId, workflows.path],
+        set: {
+          latestBlobSha: workflowFile.sha,
+          updatedAt: sql`now()`,
+        },
+      })
+  }
+
+  console.info("GitHub workflow metadata synced", {
+    repository: repository.fullName,
+    workflowCount: workflowFiles.length,
+  })
+}
+
+async function listWorkflowFiles({
+  installationOctokit,
+  repository,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: {
+    ownerLogin: string
+    name: string
+    defaultBranch: string
+  }
+}) {
+  try {
+    const { data } = await installationOctokit.rest.repos.getContent({
+      owner: repository.ownerLogin,
+      repo: repository.name,
+      path: ".github/workflows",
+      ref: repository.defaultBranch,
+    })
+
+    if (!Array.isArray(data)) {
+      return []
+    }
+
+    return data
+      .filter((item) => item.type === "file" && isWorkflowPath(item.path))
+      .map((item) => ({
+        path: item.path,
+        sha: item.sha,
+      }))
+  } catch (error) {
+    if (isOctokitNotFound(error)) {
+      return []
+    }
+
+    throw error
+  }
+}
+
+async function enqueueRepositoryScans(scanJobs: RepoScanPayload[]) {
+  if (scanJobs.length === 0) {
+    return
+  }
+
+  if (!process.env.REDIS_URL) {
+    console.warn(
+      "REDIS_URL is not configured; repository scans remain queued in DB"
+    )
+    return
+  }
+
+  const queues = createActionPinQueues(process.env.REDIS_URL)
+
+  try {
+    await Promise.all(
+      scanJobs.map((scanJob) =>
+        queues.repoScan.add("repo.scan", scanJob, {
+          jobId: repoScanJobId(scanJob),
+        })
+      )
+    )
+    console.info("Initial repository scan jobs enqueued", {
+      scanCount: scanJobs.length,
+    })
+  } finally {
+    await queues.connection.quit()
+  }
+}
+
+async function enqueueFixPullRequest(payload: FixPrCreatePayload) {
+  if (!process.env.REDIS_URL) {
+    throw new Error("REDIS_URL is required to create remediation PRs")
+  }
+
+  const queues = createActionPinQueues(process.env.REDIS_URL)
+
+  try {
+    await queues.fixPrCreate.add("fix-pr.create", payload, {
+      jobId: queueJobId(
+        "fix",
+        payload.repositoryId,
+        payload.findingIds.join(",")
+      ),
+    })
+    console.info("Fix PR job enqueued", {
+      repositoryId: payload.repositoryId,
+      findingCount: payload.findingIds.length,
+    })
+  } finally {
+    await queues.connection.quit()
+  }
+}
+
+async function filterRepositoriesWithoutInstallationScan<
+  TRepository extends { id: string },
+>(repositoryRows: TRepository[]) {
+  const db = getAppDb()
+  const existingScanRows = await db
+    .select({ repositoryId: scans.repositoryId })
+    .from(scans)
+    .where(
+      and(
+        inArray(
+          scans.repositoryId,
+          repositoryRows.map((repository) => repository.id)
+        ),
+        eq(scans.triggerType, "installation")
+      )
+    )
+  const existingRepositoryIds = new Set(
+    existingScanRows.map((scan) => scan.repositoryId)
+  )
+
+  return repositoryRows.filter(
+    (repository) => !existingRepositoryIds.has(repository.id)
+  )
+}
+
+function isOctokitNotFound(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    error.status === 404
+  )
+}
+
+async function getGitHubAuthAccessToken(authUserId: string) {
+  const db = getAppDb()
+  const [account] = await db
+    .select({
+      accessToken: authAccounts.accessToken,
+    })
+    .from(authAccounts)
+    .where(
+      and(
+        eq(authAccounts.userId, authUserId),
+        eq(authAccounts.providerId, "github")
+      )
+    )
+    .limit(1)
+
+  return account?.accessToken ?? null
+}
+
+async function getUserInstallationCandidate(
+  username: string,
+  appConfig: GitHubAppConfig
+) {
+  const appOctokit = createAppOctokit({ appConfig })
+
+  try {
+    const { data } = await appOctokit.request(
+      "GET /users/{username}/installation",
+      {
+        username,
+      }
+    )
+    return data as GitHubInstallationCandidate
+  } catch (error) {
+    if (isOctokitNotFound(error)) {
+      return null
+    }
+
+    throw error
+  }
+}
+
+async function getOrganizationInstallationCandidates(
+  organizationLogins: string[],
+  appConfig: GitHubAppConfig
+) {
+  const appOctokit = createAppOctokit({ appConfig })
+
+  return Promise.all(
+    organizationLogins.map(async (org) => {
+      try {
+        const { data } = await appOctokit.request(
+          "GET /orgs/{org}/installation",
+          {
+            org,
+          }
+        )
+        return data as GitHubInstallationCandidate
+      } catch (error) {
+        if (isOctokitNotFound(error)) {
+          return null
+        }
+
+        throw error
+      }
+    })
+  )
+}
+
+export async function tryCompleteMissingGitHubInstallation({
+  authUserId,
+  fallbackEmail,
+  fallbackName,
+  fallbackAvatarUrl,
+}: {
+  authUserId: string
+  fallbackEmail: string
+  fallbackName: string
+  fallbackAvatarUrl: string | null | undefined
+}): Promise<CompletedInstallation | null> {
+  const accessToken = await getGitHubAuthAccessToken(authUserId)
+
+  if (!accessToken) {
+    return null
+  }
+
+  const appConfig = getGitHubAppConfig()
+  const [githubUser, organizationsForUser] = await Promise.all([
+    fetchGitHubUserProfile(accessToken),
+    fetchGitHubUserOrganizations(accessToken),
+  ])
+  const [userInstallation, organizationInstallations] = await Promise.all([
+    getUserInstallationCandidate(githubUser.login, appConfig),
+    getOrganizationInstallationCandidates(
+      organizationsForUser.map((organization) => organization.login),
+      appConfig
+    ),
+  ])
+  const latestInstallation = [userInstallation, ...organizationInstallations]
+    .filter(
+      (installation): installation is GitHubInstallationCandidate =>
+        installation !== null && installation.suspended_at === null
+    )
+    .sort(
+      (left, right) =>
+        new Date(right.updated_at).getTime() -
+        new Date(left.updated_at).getTime()
+    )[0]
+
+  if (!latestInstallation) {
+    return null
+  }
+
+  return completeGitHubInstallation({
+    authUserId,
+    fallbackEmail,
+    fallbackName,
+    fallbackAvatarUrl,
+    githubUser,
+    githubInstallationId: latestInstallation.id,
+  })
 }
 
 export async function setOrganizationAiPrivateRepoOptIn({
@@ -525,6 +985,75 @@ export async function setOrganizationAiPrivateRepoOptIn({
   return {
     aiPrivateRepoOptIn: enabled,
   }
+}
+
+export async function updateOrganizationRulePolicy({
+  userEmail,
+  ruleKey,
+  rulePolicy,
+}: {
+  userEmail: string
+  ruleKey: RuleKey
+  rulePolicy: RulePolicy
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const currentPolicy = await getPolicyData(userEmail)
+  const supportsAutofix = defaultOrgPolicy.rules[ruleKey].autofixEnabled
+  const nextRulePolicy = {
+    ...rulePolicy,
+    autofixEnabled: supportsAutofix ? rulePolicy.autofixEnabled : false,
+  }
+  const nextPolicy = orgPolicySchema.parse({
+    ...(currentPolicy ?? defaultOrgPolicy),
+    rules: {
+      ...(currentPolicy ?? defaultOrgPolicy).rules,
+      [ruleKey]: nextRulePolicy,
+    },
+  })
+  const db = getAppDb()
+  const [existingPolicy] = await db
+    .select({ id: orgPolicies.id })
+    .from(orgPolicies)
+    .where(eq(orgPolicies.organizationId, organization.id))
+    .orderBy(desc(orgPolicies.updatedAt))
+    .limit(1)
+
+  if (existingPolicy) {
+    await db
+      .update(orgPolicies)
+      .set({
+        policyJson: nextPolicy,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(orgPolicies.id, existingPolicy.id))
+  } else {
+    await db.insert(orgPolicies).values({
+      organizationId: organization.id,
+      policyJson: nextPolicy,
+    })
+  }
+
+  await db.insert(activityLogs).values({
+    organizationId: organization.id,
+    actorType: "user",
+    actorId: userEmail,
+    eventType: "policy.rule_updated",
+    metadataJson: {
+      message: `Policy rule ${ruleKey} was updated.`,
+      ruleKey,
+      severity: nextRulePolicy.severity,
+      mode: nextRulePolicy.mode,
+      autofixEnabled: nextRulePolicy.autofixEnabled,
+      enabled: nextRulePolicy.enabled,
+    },
+  })
+
+  return nextPolicy
 }
 
 export async function buildPolicyRecommendationAiPayload(userEmail: string) {
@@ -560,8 +1089,7 @@ export async function buildPolicyRecommendationAiPayload(userEmail: string) {
   const findingsByRule = mvpRuleKeys.reduce(
     (counts, ruleKey) => ({
       ...counts,
-      [ruleKey]:
-        findingRows.find((row) => row.ruleKey === ruleKey)?.count ?? 0,
+      [ruleKey]: findingRows.find((row) => row.ruleKey === ruleKey)?.count ?? 0,
     }),
     {} as Record<(typeof mvpRuleKeys)[number], number>
   )
@@ -602,15 +1130,186 @@ export async function getBillingData(userEmail: string) {
   }
 
   const repositoryRows = await getOrganizationRepositories(organization.id)
+  const stripeCustomerId = await getLatestStripeCustomerId(organization.id)
+  const paymentHistory = await getBillingPaymentHistory(stripeCustomerId)
 
   return {
     plan: organization.plan,
     billingStatus: organization.billingStatus,
+    repositoryCount: repositoryRows.length,
     privateRepoCount: repositoryRows.filter(
       (repository) => repository.isPrivate
     ).length,
     privateRepoScanningEnabled: organization.billingStatus === "active",
+    canManageBilling: Boolean(stripeCustomerId && getStripeClient()),
+    paymentHistoryAvailable: paymentHistory.isAvailable,
+    paymentHistory: paymentHistory.payments,
   }
+}
+
+export async function createBillingPortalUrl(userEmail: string) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const stripe = getStripeClient()
+  const stripeCustomerId = await getLatestStripeCustomerId(organization.id)
+
+  if (!stripe || !stripeCustomerId) {
+    return null
+  }
+
+  const session = await stripe.billingPortal.sessions.create({
+    customer: stripeCustomerId,
+    return_url: `${getAppUrl()}/billing`,
+  })
+
+  return session.url
+}
+
+export async function createBillingCheckoutUrl({
+  interval,
+  planId,
+  stripePriceId,
+  userEmail,
+}: {
+  interval: string
+  planId: string
+  stripePriceId: string
+  userEmail: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const stripe = getStripeClient()
+
+  if (!stripe) {
+    return null
+  }
+
+  const stripeCustomerId = await getLatestStripeCustomerId(organization.id)
+  const metadata = {
+    organizationId: organization.id,
+    planId,
+    interval,
+  }
+  const session = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    success_url: `${getAppUrl()}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${getAppUrl()}/pricing?checkout=cancelled`,
+    client_reference_id: organization.id,
+    customer: stripeCustomerId ?? undefined,
+    customer_email: stripeCustomerId ? undefined : userEmail,
+    line_items: [
+      {
+        price: stripePriceId,
+        quantity: 1,
+      },
+    ],
+    metadata,
+    subscription_data: {
+      metadata,
+    },
+  })
+
+  return session.url
+}
+
+async function getLatestStripeCustomerId(organizationId: string) {
+  const [subscription] = await getAppDb()
+    .select({
+      stripeCustomerId: subscriptions.stripeCustomerId,
+    })
+    .from(subscriptions)
+    .where(eq(subscriptions.organizationId, organizationId))
+    .orderBy(desc(subscriptions.createdAt))
+    .limit(1)
+
+  return subscription?.stripeCustomerId ?? null
+}
+
+async function getBillingPaymentHistory(
+  stripeCustomerId: string | null
+): Promise<BillingPaymentHistory> {
+  const stripe = getStripeClient()
+
+  if (!stripe || !stripeCustomerId) {
+    return {
+      isAvailable: true,
+      payments: [],
+    }
+  }
+
+  try {
+    const invoices = await stripe.invoices.list({
+      customer: stripeCustomerId,
+      limit: 12,
+    })
+
+    return {
+      isAvailable: true,
+      payments: invoices.data.map((invoice) => ({
+        id: invoice.id,
+        date: formatInvoiceDate(invoice.created),
+        description: getInvoiceDescription(invoice),
+        amount: formatInvoiceAmount(invoice.amount_paid, invoice.currency),
+        status: normalizeInvoiceStatus(invoice.status),
+        invoiceUrl: invoice.invoice_pdf ?? invoice.hosted_invoice_url ?? null,
+      })),
+    }
+  } catch (error) {
+    console.warn("Stripe invoice history could not be loaded", {
+      stripeCustomerId,
+      error: error instanceof Error ? error.message : "Unknown error",
+    })
+
+    return {
+      isAvailable: false,
+      payments: [],
+    }
+  }
+}
+
+function getInvoiceDescription(invoice: Stripe.Invoice) {
+  const lineDescription = invoice.lines.data[0]?.description
+
+  return lineDescription ?? invoice.description ?? "Subscription invoice"
+}
+
+function normalizeInvoiceStatus(
+  status: Stripe.Invoice.Status | null
+): BillingPayment["status"] {
+  if (
+    status === "paid" ||
+    status === "open" ||
+    status === "void" ||
+    status === "uncollectible" ||
+    status === "draft"
+  ) {
+    return status
+  }
+
+  return "failed"
+}
+
+function formatInvoiceDate(created: number) {
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+  }).format(new Date(created * 1000))
+}
+
+function formatInvoiceAmount(amount: number, currency: string) {
+  return new Intl.NumberFormat("en", {
+    style: "currency",
+    currency: currency.toUpperCase(),
+  }).format(amount / 100)
 }
 
 export async function getRepositoryDetailData(
@@ -627,6 +1326,7 @@ export async function getRepositoryDetailData(
   const [repository] = await db
     .select({
       id: repositories.id,
+      installationId: repositories.installationId,
       fullName: repositories.fullName,
       defaultBranch: repositories.defaultBranch,
       isPrivate: repositories.isPrivate,
@@ -651,11 +1351,15 @@ export async function getRepositoryDetailData(
     return null
   }
 
-  const findings = await getRepositoryFindings(repository.id)
+  const [findings, scanHistory] = await Promise.all([
+    getRepositoryFindings(repository.id),
+    getRepositoryScanHistory(repository.id),
+  ])
 
   return {
     repository: summary,
     findings,
+    scanHistory,
   }
 }
 
@@ -673,6 +1377,8 @@ export async function getFindingDetailData(
   const [finding] = await db
     .select({
       ruleKey: dbFindings.ruleKey,
+      id: dbFindings.id,
+      repositoryId: dbFindings.repositoryId,
       title: dbFindings.title,
       severity: dbFindings.severity,
       status: dbFindings.status,
@@ -732,9 +1438,173 @@ export async function getFindingDetailData(
 
   return {
     ...workflowFinding,
+    id: finding.id,
+    repositoryId: finding.repositoryId,
     aiExplainer,
     aiRemediationPlan,
     aiAvailability: availability,
+  }
+}
+
+export async function queueManualRepositoryScan({
+  userEmail,
+  repositoryId,
+}: {
+  userEmail: string
+  repositoryId: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const db = getAppDb()
+  const [repository] = await db
+    .select({
+      id: repositories.id,
+      installationId: repositories.installationId,
+    })
+    .from(repositories)
+    .where(
+      and(
+        eq(repositories.id, repositoryId),
+        eq(repositories.organizationId, organization.id)
+      )
+    )
+    .limit(1)
+
+  if (!repository) {
+    return null
+  }
+
+  const [scan] = await db
+    .insert(scans)
+    .values({
+      repositoryId: repository.id,
+      triggerType: "manual",
+      status: "queued",
+    })
+    .returning({ id: scans.id })
+
+  if (!scan) {
+    throw new Error("Could not create repository scan")
+  }
+
+  await enqueueRepositoryScans([
+    {
+      repositoryId: repository.id,
+      scanId: scan.id,
+      installationId: repository.installationId,
+      triggerType: "manual",
+    },
+  ])
+
+  return {
+    scanId: scan.id,
+  }
+}
+
+export async function queueManualOrganizationScan({
+  userEmail,
+}: {
+  userEmail: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const repositoryRows = await getOrganizationRepositories(organization.id)
+
+  if (repositoryRows.length === 0) {
+    return { scanCount: 0 }
+  }
+
+  const db = getAppDb()
+  const scanRows = await db
+    .insert(scans)
+    .values(
+      repositoryRows.map((repository) => ({
+        repositoryId: repository.id,
+        triggerType: "manual" as const,
+        status: "queued" as const,
+      }))
+    )
+    .returning({
+      id: scans.id,
+      repositoryId: scans.repositoryId,
+    })
+  const repositoryById = new Map(
+    repositoryRows.map((repository) => [repository.id, repository])
+  )
+
+  await enqueueRepositoryScans(
+    scanRows.map((scan) => ({
+      repositoryId: scan.repositoryId,
+      scanId: scan.id,
+      installationId:
+        repositoryById.get(scan.repositoryId)?.installationId ?? "",
+      triggerType: "manual" as const,
+    }))
+  )
+
+  return { scanCount: scanRows.length }
+}
+
+export async function queueFindingFixPullRequest({
+  userEmail,
+  findingFingerprint,
+}: {
+  userEmail: string
+  findingFingerprint: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  const db = getAppDb()
+  const [[domainUser], [finding]] = await Promise.all([
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, userEmail))
+      .limit(1),
+    db
+      .select({
+        id: dbFindings.id,
+        repositoryId: dbFindings.repositoryId,
+        installationId: repositories.installationId,
+      })
+      .from(dbFindings)
+      .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+      .where(
+        and(
+          eq(repositories.organizationId, organization.id),
+          eq(dbFindings.fingerprint, findingFingerprint),
+          eq(dbFindings.status, "open"),
+          eq(dbFindings.autofixSupported, true)
+        )
+      )
+      .limit(1),
+  ])
+
+  if (!domainUser || !finding) {
+    return null
+  }
+
+  await enqueueFixPullRequest({
+    repositoryId: finding.repositoryId,
+    installationId: finding.installationId,
+    findingIds: [finding.id],
+    requestedByUserId: domainUser.id,
+  })
+
+  return {
+    queued: true,
   }
 }
 
@@ -779,6 +1649,7 @@ async function getOrganizationRepositories(organizationId: string) {
   return db
     .select({
       id: repositories.id,
+      installationId: repositories.installationId,
       fullName: repositories.fullName,
       defaultBranch: repositories.defaultBranch,
       isPrivate: repositories.isPrivate,
@@ -988,6 +1859,25 @@ async function getRepositoryFindings(repositoryId: string) {
     .orderBy(desc(dbFindings.lastSeenAt))
 
   return rows.map(buildFinding).filter((finding) => finding !== null)
+}
+
+async function getRepositoryScanHistory(repositoryId: string) {
+  const db = getAppDb()
+
+  return db
+    .select({
+      id: scans.id,
+      status: scans.status,
+      triggerType: scans.triggerType,
+      startedAt: scans.startedAt,
+      completedAt: scans.completedAt,
+      errorMessage: scans.errorMessage,
+      createdAt: scans.createdAt,
+    })
+    .from(scans)
+    .where(eq(scans.repositoryId, repositoryId))
+    .orderBy(desc(scans.createdAt))
+    .limit(8)
 }
 
 async function getOrganizationActivity(organizationId: string, limit: number) {

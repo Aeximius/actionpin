@@ -18,9 +18,8 @@ export default async function PoliciesPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Policy settings"
-        title="Org policy defaults"
-        description="All MVP rules are enabled by default, with repo overrides available for rollout, muting, severity, and blocking mode."
+        title="Org rule configuration"
+        description="These are default rule settings for future scans and enforcement. Detected repository issues live on the Findings page."
       />
       <section className="mt-5">
         <AiSettingsPanel

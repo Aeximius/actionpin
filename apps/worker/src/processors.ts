@@ -16,17 +16,30 @@ import {
   type GenerateAiArtifactInput,
 } from "@workspace/ai"
 import {
+  activityLogs,
   aiArtifacts,
   and,
   createDb,
+  desc,
   eq,
+  fixPullRequestFindings,
+  fixPullRequests,
   findings as dbFindings,
+  inArray,
+  installations,
+  not,
   organizations,
+  orgPolicies,
+  repoPolicyOverrides,
   repositories,
+  scans,
   sql,
+  workflows,
 } from "@workspace/db"
 import {
   createCheckRunConclusion,
+  createInstallationOctokit,
+  type GitHubAppConfig,
   isWorkflowPath,
 } from "@workspace/github"
 import {
@@ -34,20 +47,95 @@ import {
   createFixPullRequestBody,
   scanWorkflow,
 } from "@workspace/rules-engine"
-import type { WorkflowFinding } from "@workspace/types"
+import {
+  defaultOrgPolicy,
+  orgPolicySchema,
+  repoPolicyOverrideSchema,
+  resolveRulePolicy,
+  type WorkflowFinding,
+} from "@workspace/types"
+
+import { nextSeenFindingStatus } from "./finding-lifecycle.js"
 
 type AppDb = ReturnType<typeof createDb>["db"]
 
 interface ProcessorDependencies {
   db?: AppDb
   aiConfig?: AiGenerationConfig
+  githubAppConfig?: GitHubAppConfig
 }
 
-export async function processInstallationSync(payload: InstallationSyncPayload) {
+export async function processInstallationSync(
+  payload: InstallationSyncPayload,
+  dependencies: ProcessorDependencies = {}
+) {
+  const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
+  const installationContext = await loadInstallationContext({
+    db,
+    installationId: payload.installationId,
+    githubInstallationId: payload.githubInstallationId,
+  })
+
+  if (!installationContext) {
+    console.warn("Skipping installation sync because installation is not in DB", {
+      githubInstallationId: payload.githubInstallationId,
+      trigger: payload.trigger,
+    })
+    return {
+      synced: false,
+      organizationId: payload.organizationId,
+      repositoryCount: 0,
+      scanJobs: [],
+    }
+  }
+
+  console.info("Starting GitHub installation sync", {
+    organizationId: installationContext.organizationId,
+    installationId: installationContext.installationId,
+    githubInstallationId: installationContext.githubInstallationId,
+    trigger: payload.trigger,
+  })
+
+  const installationOctokit = createInstallationOctokit({
+    appConfig: githubAppConfig,
+    installationId: installationContext.githubInstallationId,
+  })
+  const syncedRepositories = await syncInstallationRepositories({
+    db,
+    installationOctokit,
+    installationContext,
+  })
+  const scanJobs = await createQueuedScans({
+    db,
+    repositories: syncedRepositories,
+    triggerType: payload.trigger === "scheduled" ? "scheduled" : "installation",
+  })
+
+  await db.insert(activityLogs).values({
+    organizationId: installationContext.organizationId,
+    actorType: "system",
+    actorId: "github",
+    eventType: "installation.synced",
+    metadataJson: {
+      message: "GitHub installation repository and workflow metadata synced.",
+      repositoryCount: syncedRepositories.length,
+      scanCount: scanJobs.length,
+      githubInstallationId: installationContext.githubInstallationId,
+      trigger: payload.trigger,
+    },
+  })
+
+  console.info("Completed GitHub installation sync", {
+    organizationId: installationContext.organizationId,
+    repositoryCount: syncedRepositories.length,
+    scanCount: scanJobs.length,
+  })
+
   return {
     synced: true,
-    organizationId: payload.organizationId,
-    nextJobs: ["repo.scan"],
+    organizationId: installationContext.organizationId,
+    repositoryCount: syncedRepositories.length,
+    scanJobs,
   }
 }
 
@@ -55,24 +143,154 @@ export async function processRepoScan(
   payload: RepoScanPayload,
   dependencies: ProcessorDependencies = {}
 ) {
-  const findings = scanWorkflow({
-    repositoryId: payload.repositoryId,
-    path: ".github/workflows/ci.yml",
-    content: "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: pnpm test\n",
-  })
+  const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
+  const repositoryContext = await loadRepositoryGitHubContext(db, payload.repositoryId)
 
-  const aiJobs = await buildAiJobsForFindings({
-    db: dependencies.db,
-    repositoryId: payload.repositoryId,
-    findings,
-  })
+  if (!repositoryContext) {
+    throw new Error(`Repository not found for scan: ${payload.repositoryId}`)
+  }
 
-  return {
+  console.info("Starting repository scan", {
+    repositoryId: payload.repositoryId,
     scanId: payload.scanId,
-    status: "succeeded",
-    findingCount: findings.length,
-    findings,
-    aiJobs,
+    fullName: repositoryContext.fullName,
+    triggerType: payload.triggerType,
+  })
+
+  await db
+    .update(scans)
+    .set({
+      status: "running",
+      startedAt: new Date(),
+      errorMessage: null,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(scans.id, payload.scanId))
+
+  const installationOctokit = createInstallationOctokit({
+    appConfig: githubAppConfig,
+    installationId: repositoryContext.githubInstallationId,
+  })
+
+  try {
+    const workflowRows = await syncRepositoryWorkflows({
+      db,
+      installationOctokit,
+      repository: repositoryContext,
+    })
+    const findings = (
+      await Promise.all(
+        workflowRows.map(async (workflow) => {
+          const content = await fetchWorkflowContent({
+            installationOctokit,
+            repository: repositoryContext,
+            path: workflow.path,
+            ref: payload.headSha ?? repositoryContext.defaultBranch,
+          })
+
+          if (!content) {
+            console.warn("Workflow content unavailable during scan", {
+              repositoryId: payload.repositoryId,
+              path: workflow.path,
+            })
+            return []
+          }
+
+          return scanWorkflow({
+            repositoryId: payload.repositoryId,
+            path: workflow.path,
+            content,
+          }).map((finding) => ({
+            ...finding,
+            workflowId: workflow.id,
+          }))
+        })
+      )
+    ).flat()
+    const persistedFindings = await persistScanFindings({
+      db,
+      scanId: payload.scanId,
+      repositoryId: payload.repositoryId,
+      findings,
+    })
+    const aiJobs = await buildAiJobsForFindings({
+      db,
+      repositoryId: payload.repositoryId,
+      findings: persistedFindings,
+    })
+
+    await db
+      .update(workflows)
+      .set({ lastScannedAt: new Date(), updatedAt: sql`now()` })
+      .where(eq(workflows.repositoryId, payload.repositoryId))
+    await db
+      .update(scans)
+      .set({
+        status: "succeeded",
+        completedAt: new Date(),
+        errorMessage: null,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(scans.id, payload.scanId))
+    await db.insert(activityLogs).values({
+      organizationId: repositoryContext.organizationId,
+      repositoryId: payload.repositoryId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "scan.succeeded",
+      metadataJson: {
+        message: `Repository scan completed for ${repositoryContext.fullName}.`,
+        scanId: payload.scanId,
+        workflowCount: workflowRows.length,
+        findingCount: findings.length,
+      },
+    })
+
+    console.info("Completed repository scan", {
+      repositoryId: payload.repositoryId,
+      scanId: payload.scanId,
+      workflowCount: workflowRows.length,
+      findingCount: findings.length,
+    })
+
+    return {
+      scanId: payload.scanId,
+      status: "succeeded",
+      findingCount: findings.length,
+      findings,
+      aiJobs,
+    }
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : "Unknown scan error"
+
+    await db
+      .update(scans)
+      .set({
+        status: "failed",
+        completedAt: new Date(),
+        errorMessage,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(scans.id, payload.scanId))
+    await db.insert(activityLogs).values({
+      organizationId: repositoryContext.organizationId,
+      repositoryId: payload.repositoryId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "scan.failed",
+      metadataJson: {
+        message: `Repository scan failed for ${repositoryContext.fullName}.`,
+        scanId: payload.scanId,
+        errorMessage,
+      },
+    })
+
+    console.error("Repository scan failed", {
+      repositoryId: payload.repositoryId,
+      scanId: payload.scanId,
+      errorMessage,
+    })
+    throw error
   }
 }
 
@@ -80,32 +298,152 @@ export async function processPrScan(
   payload: PrScanPayload,
   dependencies: ProcessorDependencies = {}
 ) {
-  const changedWorkflowPaths = payload.changedWorkflowPaths.filter(isWorkflowPath)
-  const blockingFindingCount = 0
-  const conclusion = createCheckRunConclusion(blockingFindingCount)
-  const repositoryContext = await loadRepositoryContext(
-    dependencies.db,
-    payload.repositoryId
+  const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
+  const repositoryContext = await loadRepositoryGitHubContext(db, payload.repositoryId)
+
+  if (!repositoryContext) {
+    throw new Error(`Repository not found for pull request scan: ${payload.repositoryId}`)
+  }
+
+  const scanId =
+    payload.scanId ??
+    (
+      await db
+        .insert(scans)
+        .values({
+          repositoryId: payload.repositoryId,
+          triggerType: "pull_request",
+          status: "queued",
+          headSha: payload.headSha,
+        })
+        .returning({ id: scans.id })
+    )[0]?.id
+
+  if (!scanId) {
+    throw new Error("Could not create pull request scan")
+  }
+
+  await db
+    .update(scans)
+    .set({
+      status: "running",
+      startedAt: new Date(),
+      errorMessage: null,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(scans.id, scanId))
+
+  const installationOctokit = createInstallationOctokit({
+    appConfig: githubAppConfig,
+    installationId: repositoryContext.githubInstallationId,
+  })
+  const changedWorkflowPaths =
+    payload.changedWorkflowPaths.length > 0
+      ? payload.changedWorkflowPaths.filter(isWorkflowPath)
+      : await fetchPullRequestWorkflowPaths({
+          installationOctokit,
+          repository: repositoryContext,
+          pullRequestNumber: payload.pullRequestNumber,
+        })
+  const findings = (
+    await Promise.all(
+      changedWorkflowPaths.map(async (path) => {
+        const content = await fetchWorkflowContent({
+          installationOctokit,
+          repository: repositoryContext,
+          path,
+          ref: payload.headSha,
+        })
+
+        if (!content) {
+          return []
+        }
+
+        return scanWorkflow({
+          repositoryId: payload.repositoryId,
+          path,
+          content,
+        })
+      })
+    )
+  ).flat()
+  const policyContext = await loadPolicyContext(db, payload.repositoryId)
+  const policyFindings = findings.filter((finding) =>
+    resolveRulePolicy({
+      orgPolicy: policyContext.orgPolicy,
+      repoOverride: policyContext.repoOverride,
+      ruleKey: finding.ruleKey,
+    }).enabled
   )
+  const blockingFindings = policyFindings.filter(
+    (finding) =>
+      resolveRulePolicy({
+        orgPolicy: policyContext.orgPolicy,
+        repoOverride: policyContext.repoOverride,
+        ruleKey: finding.ruleKey,
+      }).mode === "blocking"
+  )
+  const conclusion = createCheckRunConclusion(blockingFindings.length)
+  await createPullRequestCheckRun({
+    installationOctokit,
+    repository: repositoryContext,
+    headSha: payload.headSha,
+    conclusion,
+    findings: policyFindings,
+    blockingFindingCount: blockingFindings.length,
+  })
+  await db
+    .update(scans)
+    .set({
+      status: "succeeded",
+      completedAt: new Date(),
+      errorMessage: null,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(scans.id, scanId))
+  await db.insert(activityLogs).values({
+    organizationId: repositoryContext.organizationId,
+    repositoryId: payload.repositoryId,
+    actorType: "system",
+    actorId: "worker",
+    eventType: "pr_scan.succeeded",
+    metadataJson: {
+      message: `Pull request scan completed for ${repositoryContext.fullName}.`,
+      pullRequestNumber: payload.pullRequestNumber,
+      changedWorkflowCount: changedWorkflowPaths.length,
+      findingCount: policyFindings.length,
+      blockingFindingCount: blockingFindings.length,
+      conclusion,
+    },
+  })
+  const aiRepositoryContext = await loadRepositoryContext(db, payload.repositoryId)
   const aiReview =
-    repositoryContext && isAiAllowed(repositoryContext)
+    aiRepositoryContext && isAiAllowed(aiRepositoryContext)
       ? await generateAndPersistArtifact({
-          db: dependencies.db,
-          organizationId: repositoryContext.organizationId,
-          repositoryId: repositoryContext.repositoryId,
+          db,
+          organizationId: aiRepositoryContext.organizationId,
+          repositoryId: aiRepositoryContext.repositoryId,
           findingId: null,
           sourceKey: buildAiSourceKey({
             artifactType: "pr_review_summary",
-            repositoryId: repositoryContext.repositoryId,
+            repositoryId: aiRepositoryContext.repositoryId,
             pullRequestNumber: payload.pullRequestNumber,
             headSha: payload.headSha,
           }),
           request: {
             artifactType: "pr_review_summary",
-            repositoryFullName: repositoryContext.repositoryFullName,
+            repositoryFullName: aiRepositoryContext.repositoryFullName,
             pullRequestNumber: payload.pullRequestNumber,
             changedWorkflowPaths,
-            findingSummaries: [],
+            findingSummaries: policyFindings.map((finding) => ({
+              title: finding.title,
+              ruleKey: finding.ruleKey,
+              severity: finding.severity,
+              repository: aiRepositoryContext.repositoryFullName,
+              filePath: finding.filePath,
+              summary: finding.summary,
+              autofixSupported: finding.autofixSupported,
+            })),
             conclusion,
           },
           aiConfig: dependencies.aiConfig,
@@ -116,33 +454,204 @@ export async function processPrScan(
     pullRequestNumber: payload.pullRequestNumber,
     changedWorkflowPaths,
     conclusion,
+    findingCount: policyFindings.length,
+    blockingFindingCount: blockingFindings.length,
     aiReviewMarkdown: aiReview?.contentMarkdown ?? null,
   }
 }
 
-export async function processFixPrCreate(payload: FixPrCreatePayload) {
-  const workflowContent = "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: pnpm test\n"
-  const findings = scanWorkflow({
+export async function processFixPrCreate(
+  payload: FixPrCreatePayload,
+  dependencies: ProcessorDependencies = {}
+) {
+  const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
+  const repositoryContext = await loadRepositoryGitHubContext(db, payload.repositoryId)
+
+  if (!repositoryContext) {
+    throw new Error(`Repository not found for fix PR: ${payload.repositoryId}`)
+  }
+
+  const requestedFindings = await loadFixableFindings({
+    db,
     repositoryId: payload.repositoryId,
-    path: ".github/workflows/ci.yml",
-    content: workflowContent,
+    findingIds: payload.findingIds,
   })
-  const patch = applySupportedFixes({
-    content: workflowContent,
-    findings,
-    resolvedActionShas: {},
+
+  if (requestedFindings.length === 0) {
+    throw new Error("No open fixable findings found for remediation PR")
+  }
+
+  const installationOctokit = createInstallationOctokit({
+    appConfig: githubAppConfig,
+    installationId: repositoryContext.githubInstallationId,
   })
+  const branchName = `actionpin/fix/${payload.repositoryId}/${Date.now().toString(36)}`
+  const filesChanged: string[] = []
+  const appliedFindings: WorkflowFinding[] = []
+
+  console.info("Starting fix PR creation", {
+    repositoryId: payload.repositoryId,
+    branchName,
+    findingCount: requestedFindings.length,
+  })
+
+  const { data: baseRef } = await installationOctokit.rest.git.getRef({
+    owner: repositoryContext.ownerLogin,
+    repo: repositoryContext.name,
+    ref: `heads/${repositoryContext.defaultBranch}`,
+  })
+
+  await installationOctokit.rest.git.createRef({
+    owner: repositoryContext.ownerLogin,
+    repo: repositoryContext.name,
+    ref: `refs/heads/${branchName}`,
+    sha: baseRef.object.sha,
+  })
+
+  for (const [path, findingsForPath] of groupFindingsByPath(requestedFindings)) {
+    const currentFile = await fetchWorkflowFile({
+      installationOctokit,
+      repository: repositoryContext,
+      path,
+      ref: repositoryContext.defaultBranch,
+    })
+
+    if (!currentFile) {
+      console.warn("Skipping fix for missing workflow file", {
+        repositoryId: payload.repositoryId,
+        path,
+      })
+      continue
+    }
+
+    const currentFindings = scanWorkflow({
+      repositoryId: payload.repositoryId,
+      path,
+      content: currentFile.content,
+    }).filter((finding) =>
+      findingsForPath.some(
+        (requestedFinding) => requestedFinding.fingerprint === finding.fingerprint
+      )
+    )
+
+    if (currentFindings.length === 0) {
+      continue
+    }
+
+    const resolvedActionShas = await resolveActionShas({
+      installationOctokit,
+      findings: currentFindings,
+    })
+    const patch = applySupportedFixes({
+      content: currentFile.content,
+      findings: currentFindings,
+      resolvedActionShas,
+    })
+
+    if (!patch.changed) {
+      continue
+    }
+
+    await installationOctokit.rest.repos.createOrUpdateFileContents({
+      owner: repositoryContext.ownerLogin,
+      repo: repositoryContext.name,
+      path,
+      message: `Harden GitHub Actions workflow ${path}`,
+      content: Buffer.from(patch.content, "utf8").toString("base64"),
+      sha: currentFile.sha,
+      branch: branchName,
+    })
+
+    filesChanged.push(path)
+    appliedFindings.push(
+      ...currentFindings.filter((finding) =>
+        patch.appliedFindingFingerprints.includes(finding.fingerprint)
+      )
+    )
+  }
+
+  if (filesChanged.length === 0 || appliedFindings.length === 0) {
+    throw new Error("No supported remediation changes could be applied")
+  }
+
   const body = createFixPullRequestBody({
-    findings: findings.filter((finding) =>
-      patch.appliedFindingFingerprints.includes(finding.fingerprint)
-    ),
-    filesChanged: [".github/workflows/ci.yml"],
-    assumptions: [],
+    findings: appliedFindings,
+    filesChanged,
+    assumptions: [
+      "Mutable third-party action refs were pinned only when GitHub could resolve the current ref to a commit SHA.",
+    ],
+  })
+  const { data: pullRequest } = await installationOctokit.rest.pulls.create({
+    owner: repositoryContext.ownerLogin,
+    repo: repositoryContext.name,
+    title: "Harden GitHub Actions workflows",
+    head: branchName,
+    base: repositoryContext.defaultBranch,
+    body,
+  })
+  const [fixPullRequest] = await db
+    .insert(fixPullRequests)
+    .values({
+      repositoryId: payload.repositoryId,
+      githubPrNumber: pullRequest.number,
+      githubPrUrl: pullRequest.html_url,
+      branchName,
+      status: "open",
+      createdByUserId: isUuid(payload.requestedByUserId)
+        ? payload.requestedByUserId
+        : null,
+    })
+    .returning({ id: fixPullRequests.id })
+
+  if (fixPullRequest) {
+    const findingRows = await db
+      .select({ id: dbFindings.id })
+      .from(dbFindings)
+      .where(
+        and(
+          eq(dbFindings.repositoryId, payload.repositoryId),
+          inArray(
+            dbFindings.fingerprint,
+            appliedFindings.map((finding) => finding.fingerprint)
+          )
+        )
+      )
+
+    if (findingRows.length > 0) {
+      await db.insert(fixPullRequestFindings).values(
+        findingRows.map((finding) => ({
+          fixPullRequestId: fixPullRequest.id,
+          findingId: finding.id,
+        }))
+      )
+    }
+  }
+
+  await db.insert(activityLogs).values({
+    organizationId: repositoryContext.organizationId,
+    repositoryId: payload.repositoryId,
+    actorType: "user",
+    actorId: payload.requestedByUserId,
+    eventType: "fix_pr.created",
+    metadataJson: {
+      message: `Fix PR #${pullRequest.number} created for ${repositoryContext.fullName}.`,
+      pullRequestUrl: pullRequest.html_url,
+      findingCount: appliedFindings.length,
+      filesChanged,
+    },
+  })
+
+  console.info("Created fix PR", {
+    repositoryId: payload.repositoryId,
+    pullRequestNumber: pullRequest.number,
+    filesChanged,
   })
 
   return {
-    branchName: `actionpin/fix/${payload.repositoryId}/${Date.now().toString(36)}`,
-    changed: patch.changed,
+    branchName,
+    changed: true,
+    pullRequestNumber: pullRequest.number,
+    pullRequestUrl: pullRequest.html_url,
     body,
   }
 }
@@ -201,6 +710,742 @@ export async function processAiGenerate(
     request: payload.request,
     aiConfig: dependencies.aiConfig,
   })
+}
+
+type InstallationContext = {
+  organizationId: string
+  installationId: string
+  githubInstallationId: number
+}
+
+type RepositoryGitHubContext = {
+  id: string
+  organizationId: string
+  installationId: string
+  githubInstallationId: number
+  ownerLogin: string
+  name: string
+  fullName: string
+  defaultBranch: string
+}
+
+type SyncedRepository = {
+  id: string
+  installationId: string
+  headSha?: string
+}
+
+type WorkflowRow = {
+  id: string
+  path: string
+}
+
+type PersistableFinding = WorkflowFinding & {
+  workflowId: string | null
+}
+
+type WorkflowFile = {
+  content: string
+  sha: string
+}
+
+function requireDbAndGitHubConfig(dependencies: ProcessorDependencies): {
+  db: AppDb
+  githubAppConfig: GitHubAppConfig
+} {
+  if (!dependencies.db) {
+    throw new Error("Database dependency is required for GitHub-backed processing")
+  }
+
+  if (!dependencies.githubAppConfig) {
+    throw new Error("GitHub App config is required for GitHub-backed processing")
+  }
+
+  return {
+    db: dependencies.db,
+    githubAppConfig: dependencies.githubAppConfig,
+  }
+}
+
+async function loadInstallationContext({
+  db,
+  installationId,
+  githubInstallationId,
+}: {
+  db: AppDb
+  installationId: string
+  githubInstallationId: number
+}): Promise<InstallationContext | null> {
+  const [installation] = await db
+    .select({
+      organizationId: installations.organizationId,
+      installationId: installations.id,
+      githubInstallationId: installations.githubInstallationId,
+    })
+    .from(installations)
+    .where(eq(installations.githubInstallationId, githubInstallationId))
+    .limit(1)
+
+  if (installation) {
+    return installation
+  }
+
+  if (!isUuid(installationId)) {
+    return null
+  }
+
+  const [installationById] = await db
+    .select({
+      organizationId: installations.organizationId,
+      installationId: installations.id,
+      githubInstallationId: installations.githubInstallationId,
+    })
+    .from(installations)
+    .where(eq(installations.id, installationId))
+    .limit(1)
+
+  return installationById ?? null
+}
+
+async function syncInstallationRepositories({
+  db,
+  installationOctokit,
+  installationContext,
+}: {
+  db: AppDb
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  installationContext: InstallationContext
+}): Promise<SyncedRepository[]> {
+  const githubRepositories = await installationOctokit.paginate(
+    "GET /installation/repositories",
+    { per_page: 100 }
+  )
+  const syncedRepositories: SyncedRepository[] = []
+
+  for (const repository of githubRepositories) {
+    const [repositoryRow] = await db
+      .insert(repositories)
+      .values({
+        organizationId: installationContext.organizationId,
+        installationId: installationContext.installationId,
+        githubRepoId: repository.id,
+        ownerLogin: repository.owner.login,
+        name: repository.name,
+        fullName: repository.full_name,
+        defaultBranch: repository.default_branch,
+        isPrivate: repository.private,
+        isArchived: repository.archived,
+        isDisabled: repository.disabled,
+        lastSyncedAt: sql`now()`,
+      })
+      .onConflictDoUpdate({
+        target: repositories.githubRepoId,
+        set: {
+          organizationId: installationContext.organizationId,
+          installationId: installationContext.installationId,
+          ownerLogin: repository.owner.login,
+          name: repository.name,
+          fullName: repository.full_name,
+          defaultBranch: repository.default_branch,
+          isPrivate: repository.private,
+          isArchived: repository.archived,
+          isDisabled: repository.disabled,
+          lastSyncedAt: sql`now()`,
+          updatedAt: sql`now()`,
+        },
+      })
+      .returning({ id: repositories.id, installationId: repositories.installationId })
+
+    if (!repositoryRow || repository.archived || repository.disabled) {
+      continue
+    }
+
+    try {
+      await syncRepositoryWorkflows({
+        db,
+        installationOctokit,
+        repository: {
+          id: repositoryRow.id,
+          organizationId: installationContext.organizationId,
+          installationId: repositoryRow.installationId,
+          githubInstallationId: installationContext.githubInstallationId,
+          ownerLogin: repository.owner.login,
+          name: repository.name,
+          fullName: repository.full_name,
+          defaultBranch: repository.default_branch,
+        },
+      })
+    } catch (error) {
+      console.warn("Workflow discovery failed during installation sync", {
+        repository: repository.full_name,
+        error: error instanceof Error ? error.message : "Unknown error",
+      })
+    }
+
+    syncedRepositories.push({
+      id: repositoryRow.id,
+      installationId: repositoryRow.installationId,
+    })
+  }
+
+  return syncedRepositories
+}
+
+async function createQueuedScans({
+  db,
+  repositories: repositoryRows,
+  triggerType,
+}: {
+  db: AppDb
+  repositories: SyncedRepository[]
+  triggerType: "installation" | "scheduled" | "manual" | "push" | "pull_request"
+}) {
+  if (repositoryRows.length === 0) {
+    return []
+  }
+
+  const repositoriesToQueue =
+    triggerType === "installation"
+      ? await filterRepositoriesWithoutInstallationScan(db, repositoryRows)
+      : repositoryRows
+
+  if (repositoriesToQueue.length === 0) {
+    return []
+  }
+
+  const scanRows = await db
+    .insert(scans)
+    .values(
+      repositoriesToQueue.map((repository) => ({
+        repositoryId: repository.id,
+        triggerType,
+        status: "queued" as const,
+        headSha: repository.headSha ?? null,
+      }))
+    )
+    .returning({
+      repositoryId: scans.repositoryId,
+      scanId: scans.id,
+      triggerType: scans.triggerType,
+      headSha: scans.headSha,
+    })
+
+  return scanRows.map((scan) => ({
+    ...scan,
+    installationId:
+      repositoriesToQueue.find((repository) => repository.id === scan.repositoryId)
+        ?.installationId ?? "",
+  }))
+}
+
+async function filterRepositoriesWithoutInstallationScan(
+  db: AppDb,
+  repositoryRows: SyncedRepository[]
+) {
+  const existingScanRows = await db
+    .select({ repositoryId: scans.repositoryId })
+    .from(scans)
+    .where(
+      and(
+        inArray(
+          scans.repositoryId,
+          repositoryRows.map((repository) => repository.id)
+        ),
+        eq(scans.triggerType, "installation")
+      )
+    )
+  const existingRepositoryIds = new Set(
+    existingScanRows.map((scan) => scan.repositoryId)
+  )
+
+  return repositoryRows.filter(
+    (repository) => !existingRepositoryIds.has(repository.id)
+  )
+}
+
+async function loadRepositoryGitHubContext(
+  db: AppDb,
+  repositoryId: string
+): Promise<RepositoryGitHubContext | null> {
+  const [repository] = await db
+    .select({
+      id: repositories.id,
+      organizationId: repositories.organizationId,
+      installationId: repositories.installationId,
+      githubInstallationId: installations.githubInstallationId,
+      ownerLogin: repositories.ownerLogin,
+      name: repositories.name,
+      fullName: repositories.fullName,
+      defaultBranch: repositories.defaultBranch,
+    })
+    .from(repositories)
+    .innerJoin(installations, eq(repositories.installationId, installations.id))
+    .where(eq(repositories.id, repositoryId))
+    .limit(1)
+
+  return repository ?? null
+}
+
+async function syncRepositoryWorkflows({
+  db,
+  installationOctokit,
+  repository,
+}: {
+  db: AppDb
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: RepositoryGitHubContext
+}): Promise<WorkflowRow[]> {
+  const workflowFiles = await listWorkflowFiles({
+    installationOctokit,
+    repository,
+  })
+
+  if (workflowFiles.length === 0) {
+    return []
+  }
+
+  const workflowRows: WorkflowRow[] = []
+
+  for (const workflowFile of workflowFiles) {
+    const [workflowRow] = await db
+      .insert(workflows)
+      .values({
+        repositoryId: repository.id,
+        path: workflowFile.path,
+        latestBlobSha: workflowFile.sha,
+      })
+      .onConflictDoUpdate({
+        target: [workflows.repositoryId, workflows.path],
+        set: {
+          latestBlobSha: workflowFile.sha,
+          updatedAt: sql`now()`,
+        },
+      })
+      .returning({ id: workflows.id, path: workflows.path })
+
+    if (workflowRow) {
+      workflowRows.push(workflowRow)
+    }
+  }
+
+  return workflowRows
+}
+
+async function listWorkflowFiles({
+  installationOctokit,
+  repository,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: RepositoryGitHubContext
+}): Promise<Array<{ path: string; sha: string }>> {
+  try {
+    const { data } = await installationOctokit.rest.repos.getContent({
+      owner: repository.ownerLogin,
+      repo: repository.name,
+      path: ".github/workflows",
+      ref: repository.defaultBranch,
+    })
+
+    if (!Array.isArray(data)) {
+      return []
+    }
+
+    return data
+      .filter((item) => item.type === "file" && isWorkflowPath(item.path))
+      .map((item) => ({
+        path: item.path,
+        sha: item.sha,
+      }))
+  } catch (error) {
+    if (isGitHubStatus(error, 404)) {
+      return []
+    }
+
+    throw error
+  }
+}
+
+async function fetchWorkflowContent({
+  installationOctokit,
+  repository,
+  path,
+  ref,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: RepositoryGitHubContext
+  path: string
+  ref: string
+}): Promise<string | null> {
+  const file = await fetchWorkflowFile({
+    installationOctokit,
+    repository,
+    path,
+    ref,
+  })
+
+  return file?.content ?? null
+}
+
+async function fetchWorkflowFile({
+  installationOctokit,
+  repository,
+  path,
+  ref,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: RepositoryGitHubContext
+  path: string
+  ref: string
+}): Promise<WorkflowFile | null> {
+  try {
+    const { data } = await installationOctokit.rest.repos.getContent({
+      owner: repository.ownerLogin,
+      repo: repository.name,
+      path,
+      ref,
+    })
+
+    if (Array.isArray(data) || data.type !== "file" || !("content" in data)) {
+      return null
+    }
+
+    return {
+      content: Buffer.from(data.content, "base64").toString("utf8"),
+      sha: data.sha,
+    }
+  } catch (error) {
+    if (isGitHubStatus(error, 404)) {
+      return null
+    }
+
+    throw error
+  }
+}
+
+async function fetchPullRequestWorkflowPaths({
+  installationOctokit,
+  repository,
+  pullRequestNumber,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: RepositoryGitHubContext
+  pullRequestNumber: number
+}) {
+  const files = await installationOctokit.paginate(
+    "GET /repos/{owner}/{repo}/pulls/{pull_number}/files",
+    {
+      owner: repository.ownerLogin,
+      repo: repository.name,
+      pull_number: pullRequestNumber,
+      per_page: 100,
+    }
+  )
+
+  return files
+    .map((file) => file.filename)
+    .filter(isWorkflowPath)
+}
+
+async function loadPolicyContext(db: AppDb, repositoryId: string) {
+  const [repository] = await db
+    .select({ organizationId: repositories.organizationId })
+    .from(repositories)
+    .where(eq(repositories.id, repositoryId))
+    .limit(1)
+
+  if (!repository) {
+    return {
+      orgPolicy: defaultOrgPolicy,
+      repoOverride: undefined,
+    }
+  }
+
+  const [[policyRow], [overrideRow]] = await Promise.all([
+    db
+      .select({ policyJson: orgPolicies.policyJson })
+      .from(orgPolicies)
+      .where(eq(orgPolicies.organizationId, repository.organizationId))
+      .orderBy(desc(orgPolicies.updatedAt))
+      .limit(1),
+    db
+      .select({ overrideJson: repoPolicyOverrides.overrideJson })
+      .from(repoPolicyOverrides)
+      .where(eq(repoPolicyOverrides.repositoryId, repositoryId))
+      .orderBy(desc(repoPolicyOverrides.updatedAt))
+      .limit(1),
+  ])
+
+  const orgPolicyResult = policyRow
+    ? orgPolicySchema.safeParse(policyRow.policyJson)
+    : null
+  const repoOverrideResult = overrideRow
+    ? repoPolicyOverrideSchema.safeParse(overrideRow.overrideJson)
+    : null
+
+  return {
+    orgPolicy: orgPolicyResult?.success ? orgPolicyResult.data : defaultOrgPolicy,
+    repoOverride: repoOverrideResult?.success
+      ? repoOverrideResult.data
+      : undefined,
+  }
+}
+
+async function createPullRequestCheckRun({
+  installationOctokit,
+  repository,
+  headSha,
+  conclusion,
+  findings,
+  blockingFindingCount,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  repository: RepositoryGitHubContext
+  headSha: string
+  conclusion: "success" | "failure"
+  findings: WorkflowFinding[]
+  blockingFindingCount: number
+}) {
+  const summary =
+    findings.length === 0
+      ? "ActionPin found no policy-enabled GitHub Actions findings in changed workflow files."
+      : `ActionPin found ${findings.length} policy-enabled finding(s), including ${blockingFindingCount} blocking finding(s).`
+
+  await installationOctokit.rest.checks.create({
+    owner: repository.ownerLogin,
+    repo: repository.name,
+    name: "ActionPin workflow security",
+    head_sha: headSha,
+    status: "completed",
+    conclusion,
+    completed_at: new Date().toISOString(),
+    output: {
+      title:
+        conclusion === "failure"
+          ? "Blocking workflow security findings"
+          : "Workflow security scan passed",
+      summary,
+      annotations: findings.slice(0, 50).map((finding) => ({
+        path: finding.filePath,
+        start_line: finding.lineStart ?? 1,
+        end_line: finding.lineEnd ?? finding.lineStart ?? 1,
+        annotation_level: finding.severity === "critical" ? "failure" : "warning",
+        message: finding.summary,
+        title: finding.title,
+      })),
+    },
+  })
+}
+
+async function persistScanFindings({
+  db,
+  scanId,
+  repositoryId,
+  findings,
+}: {
+  db: AppDb
+  scanId: string
+  repositoryId: string
+  findings: PersistableFinding[]
+}): Promise<PersistableFinding[]> {
+  const fingerprints = findings.map((finding) => finding.fingerprint)
+  const existingFindings =
+    fingerprints.length > 0
+      ? await db
+          .select({
+            fingerprint: dbFindings.fingerprint,
+            status: dbFindings.status,
+          })
+          .from(dbFindings)
+          .where(
+            and(
+              eq(dbFindings.repositoryId, repositoryId),
+              inArray(dbFindings.fingerprint, fingerprints)
+            )
+          )
+      : []
+  const existingStatuses = new Map(
+    existingFindings.map((finding) => [finding.fingerprint, finding.status])
+  )
+
+  for (const finding of findings) {
+    const status = nextSeenFindingStatus(existingStatuses.get(finding.fingerprint))
+    await db
+      .insert(dbFindings)
+      .values({
+        repositoryId,
+        workflowId: finding.workflowId,
+        scanId,
+        ruleKey: finding.ruleKey,
+        severity: finding.severity,
+        status,
+        fingerprint: finding.fingerprint,
+        title: finding.title,
+        summary: finding.summary,
+        detailsMarkdown: finding.detailsMarkdown,
+        filePath: finding.filePath,
+        lineStart: finding.lineStart,
+        lineEnd: finding.lineEnd,
+        autofixSupported: finding.autofixSupported,
+        autofixState: finding.autofixSupported ? "available" : null,
+        lastSeenAt: sql`now()`,
+      })
+      .onConflictDoUpdate({
+        target: [dbFindings.repositoryId, dbFindings.fingerprint],
+        set: {
+          workflowId: finding.workflowId,
+          scanId,
+          ruleKey: finding.ruleKey,
+          severity: finding.severity,
+          status,
+          title: finding.title,
+          summary: finding.summary,
+          detailsMarkdown: finding.detailsMarkdown,
+          filePath: finding.filePath,
+          lineStart: finding.lineStart,
+          lineEnd: finding.lineEnd,
+          autofixSupported: finding.autofixSupported,
+          autofixState: finding.autofixSupported ? "available" : null,
+          lastSeenAt: sql`now()`,
+          updatedAt: sql`now()`,
+        },
+      })
+  }
+
+  const obsoleteCondition =
+    fingerprints.length > 0
+      ? and(
+          eq(dbFindings.repositoryId, repositoryId),
+          eq(dbFindings.status, "open"),
+          not(inArray(dbFindings.fingerprint, fingerprints))
+        )
+      : and(eq(dbFindings.repositoryId, repositoryId), eq(dbFindings.status, "open"))
+
+  if (obsoleteCondition) {
+    await db
+      .update(dbFindings)
+      .set({
+        status: "obsolete",
+        updatedAt: sql`now()`,
+      })
+      .where(obsoleteCondition)
+  }
+
+  console.info("Persisted repository findings", {
+    repositoryId,
+    scanId,
+    currentFindingCount: findings.length,
+  })
+
+  return findings
+}
+
+async function loadFixableFindings({
+  db,
+  repositoryId,
+  findingIds,
+}: {
+  db: AppDb
+  repositoryId: string
+  findingIds: string[]
+}): Promise<WorkflowFinding[]> {
+  const rows = await db
+    .select({
+      ruleKey: dbFindings.ruleKey,
+      title: dbFindings.title,
+      severity: dbFindings.severity,
+      status: dbFindings.status,
+      fingerprint: dbFindings.fingerprint,
+      summary: dbFindings.summary,
+      detailsMarkdown: dbFindings.detailsMarkdown,
+      filePath: dbFindings.filePath,
+      lineStart: dbFindings.lineStart,
+      lineEnd: dbFindings.lineEnd,
+      autofixSupported: dbFindings.autofixSupported,
+    })
+    .from(dbFindings)
+    .where(
+      and(
+        eq(dbFindings.repositoryId, repositoryId),
+        eq(dbFindings.status, "open"),
+        eq(dbFindings.autofixSupported, true),
+        inArray(dbFindings.id, findingIds)
+      )
+    )
+
+  return rows.map((row) => ({
+    ...row,
+    ruleKey: row.ruleKey as WorkflowFinding["ruleKey"],
+    offendingSnippet: null,
+    recommendedFix: "",
+    semanticLocation: "",
+  }))
+}
+
+function groupFindingsByPath(findings: WorkflowFinding[]) {
+  const groupedFindings = new Map<string, WorkflowFinding[]>()
+
+  for (const finding of findings) {
+    groupedFindings.set(finding.filePath, [
+      ...(groupedFindings.get(finding.filePath) ?? []),
+      finding,
+    ])
+  }
+
+  return groupedFindings
+}
+
+async function resolveActionShas({
+  installationOctokit,
+  findings,
+}: {
+  installationOctokit: ReturnType<typeof createInstallationOctokit>
+  findings: WorkflowFinding[]
+}) {
+  const actionRefs = findings
+    .filter((finding) => finding.ruleKey === "unpinned-third-party-action")
+    .map((finding) => finding.semanticLocation.replace(/^uses:/u, ""))
+    .filter((actionRef) => actionRef.includes("@"))
+  const resolvedActionShas: Record<string, string> = {}
+
+  for (const actionRef of actionRefs) {
+    const [repositoryName, ref] = actionRef.split("@")
+    const [owner, repo] = repositoryName?.split("/") ?? []
+
+    if (!owner || !repo || !ref) {
+      continue
+    }
+
+    try {
+      const { data } = await installationOctokit.rest.repos.getCommit({
+        owner,
+        repo,
+        ref,
+      })
+      resolvedActionShas[actionRef] = data.sha
+    } catch (error) {
+      console.warn("Could not resolve action ref for autofix", {
+        actionRef,
+        error: error instanceof Error ? error.message : "Unknown error",
+      })
+    }
+  }
+
+  return resolvedActionShas
+}
+
+function isGitHubStatus(error: unknown, status: number) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    error.status === status
+  )
+}
+
+function isUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+    value
+  )
 }
 
 async function buildAiJobsForFindings({

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation"
+import { revalidatePath } from "next/cache"
 import { GitPullRequestArrow } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
@@ -6,7 +7,10 @@ import { Button } from "@workspace/ui/components/button"
 import { AppShell } from "../../components/app-shell"
 import { AiArtifactPanel } from "../../components/ai-artifact-panel"
 import { PageHeader, SeverityBadge } from "../../components/ui-blocks"
-import { getFindingDetailData } from "../../lib/data-access"
+import {
+  getFindingDetailData,
+  queueFindingFixPullRequest,
+} from "../../lib/data-access"
 import { requireWorkspaceSession } from "../../lib/server-session"
 
 export default async function FindingDetailPage({
@@ -22,10 +26,20 @@ export default async function FindingDetailPage({
     notFound()
   }
 
+  async function createFixPrAction() {
+    "use server"
+
+    const actionSession = await requireWorkspaceSession("/findings")
+    await queueFindingFixPullRequest({
+      userEmail: actionSession.user.email,
+      findingFingerprint: findingId,
+    })
+    revalidatePath(`/findings/${findingId}`)
+  }
+
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Finding detail"
         title={finding.title}
         description={finding.summary}
         action={<SeverityBadge severity={finding.severity} />}
@@ -79,10 +93,15 @@ export default async function FindingDetailPage({
             {finding.detailsMarkdown}
           </p>
           {finding.autofixSupported ? (
-            <Button className="mt-5 w-full bg-primary text-primary-foreground hover:bg-primary/80">
-              <GitPullRequestArrow className="size-4" />
-              Create fix PR
-            </Button>
+            <form action={createFixPrAction}>
+              <Button
+                type="submit"
+                className="mt-5 w-full bg-primary text-primary-foreground hover:bg-primary/80"
+              >
+                <GitPullRequestArrow className="size-4" />
+                Create fix PR
+              </Button>
+            </form>
           ) : null}
         </aside>
       </section>

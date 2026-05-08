@@ -305,6 +305,7 @@ export interface RepositorySummary {
 export interface ActivityLogEntry {
   id: string
   eventType: string
+  eventLabel: string
   actorType: string
   repositoryName: string | null
   message: string

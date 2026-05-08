@@ -56,6 +56,7 @@ export const queueEnvSchema = z.object({
 
 export const githubWebhookEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
   GITHUB_WEBHOOK_SECRET: z.string().min(1),
 })

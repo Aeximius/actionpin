@@ -5,21 +5,16 @@ import { cn } from "@workspace/ui/lib/utils"
 
 export function PageHeader({
   title,
-  eyebrow,
   description,
   action,
 }: {
   title: string
-  eyebrow: string
   description: string
   action?: React.ReactNode
 }) {
   return (
-    <header className="flex flex-col gap-4 border-b pb-5 md:flex-row md:items-end md:justify-between">
+    <header className="flex flex-col gap-4 pb-5 md:flex-row md:items-end md:justify-between">
       <div>
-        <p className="text-xs font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-          {eyebrow}
-        </p>
         <h1 className="mt-2 text-2xl font-semibold text-foreground sm:text-3xl">
           {title}
         </h1>

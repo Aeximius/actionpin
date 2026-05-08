@@ -22,8 +22,8 @@ export const metadata: Metadata = {
   description:
     "GitHub Actions hardening for small teams: scan workflows, explain risks, open safe remediation PRs, and block unsafe changes.",
   icons: {
-    icon: "/logos/actionpin_logo.png",
-    apple: "/logos/actionpin_logo.png",
+    icon: "/logos/actionpin_logo.svg",
+    apple: "/logos/actionpin_logo.svg",
   },
 }
 

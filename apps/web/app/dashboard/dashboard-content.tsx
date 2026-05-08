@@ -2,15 +2,16 @@
 
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
+import { useQueryClient } from "@tanstack/react-query"
 import {
   AlertTriangle,
   BookOpenCheck,
   GitPullRequestArrow,
   Radar,
-  ShieldCheck,
 } from "lucide-react"
+import * as React from "react"
 
-import { useDashboardQuery } from "@/lib/api-client"
+import { postJson, useDashboardQuery } from "@/lib/api-client"
 import type { WorkflowFinding } from "@workspace/types"
 import { Button } from "@workspace/ui/components/button"
 
@@ -49,6 +50,31 @@ const findingColumns: ColumnDef<WorkflowFinding>[] = [
 
 export function DashboardContent() {
   const { data, isPending, isError } = useDashboardQuery()
+  const queryClient = useQueryClient()
+  const [isScanning, setIsScanning] = React.useState(false)
+  const [scanError, setScanError] = React.useState<string | null>(null)
+
+  async function runOrganizationScan() {
+    setIsScanning(true)
+    setScanError(null)
+
+    try {
+      await postJson<{ queued: boolean; scanCount: number }>(
+        "/api/repositories/scan"
+      )
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["repositories"] }),
+        queryClient.invalidateQueries({ queryKey: ["activity"] }),
+      ])
+    } catch (error) {
+      setScanError(
+        error instanceof Error ? error.message : "Could not queue scan."
+      )
+    } finally {
+      setIsScanning(false)
+    }
+  }
 
   if (isPending) {
     return <DashboardState message="Loading dashboard..." />
@@ -61,16 +87,25 @@ export function DashboardContent() {
   return (
     <>
       <PageHeader
-        eyebrow="Org overview"
         title={data.orgSummary.displayName}
         description="Posture summary across connected repositories, recent findings, open remediation PRs, and scan activity."
         action={
-          <Button className="bg-primary text-primary-foreground hover:bg-primary/80">
-            Run org scan
+          <Button
+            className="bg-primary text-primary-foreground hover:bg-primary/80"
+            disabled={isScanning}
+            onClick={runOrganizationScan}
+            type="button"
+          >
+            {isScanning ? "Queueing..." : "Run org scan"}
           </Button>
         }
       />
-      <section className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+      {scanError ? (
+        <div className="mt-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          {scanError}
+        </div>
+      ) : null}
+      <section className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricTile
           label="Risk score"
           value={String(data.orgSummary.riskScore)}
@@ -94,12 +129,6 @@ export function DashboardContent() {
           value={String(data.orgSummary.openFixPrCount)}
           detail="Open remediation"
           icon={GitPullRequestArrow}
-        />
-        <MetricTile
-          label="Plan"
-          value={data.orgSummary.plan}
-          detail={data.orgSummary.billingStatus}
-          icon={ShieldCheck}
         />
       </section>
       <section className="mt-5 grid gap-5 xl:grid-cols-[1.2fr_0.8fr]">

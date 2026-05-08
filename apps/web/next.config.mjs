@@ -9,6 +9,15 @@ loadEnvConfig(resolve(appDir, "../.."))
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  images: {
+    unoptimized: true,
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "images.shadcnspace.com",
+      },
+    ],
+  },
   transpilePackages: ["@workspace/db", "@workspace/ui"],
 }
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 
-import { createActionPinQueues } from "@workspace/queue"
+import { createActionPinQueues, queueJobId } from "@workspace/queue"
 
 import { buildPolicyRecommendationAiPayload } from "../../../lib/data-access"
 import { requireApiSession } from "../../_lib/auth-guard"
@@ -33,7 +33,7 @@ export async function POST() {
 
   const queues = createActionPinQueues(getRequiredEnv("REDIS_URL"))
   await queues.aiGenerate.add("ai.generate", payload, {
-    jobId: `${payload.artifactType}:${payload.sourceKey}`,
+    jobId: queueJobId(payload.artifactType, payload.sourceKey),
   })
   await Promise.all([
     queues.aiGenerate.close(),

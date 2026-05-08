@@ -1,13 +1,21 @@
 import { notFound } from "next/navigation"
+import { revalidatePath } from "next/cache"
 import { GitPullRequestArrow, Play } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
 import { AppShell } from "../../components/app-shell"
 import { MetricTile, PageHeader } from "../../components/ui-blocks"
-import { getRepositoryDetailData } from "../../lib/data-access"
+import {
+  getRepositoryDetailData,
+  queueManualRepositoryScan,
+} from "../../lib/data-access"
 import { requireWorkspaceSession } from "../../lib/server-session"
 import { RepositoryFindingsTable } from "./repository-findings-table"
+
+function formatScanTime(value: Date | null) {
+  return value ? value.toISOString() : "Not completed"
+}
 
 export default async function RepositoryDetailPage({
   params,
@@ -23,17 +31,31 @@ export default async function RepositoryDetailPage({
   }
 
   const repo = data.repository
+  async function runScanAction() {
+    "use server"
+
+    const actionSession = await requireWorkspaceSession("/repositories")
+    await queueManualRepositoryScan({
+      userEmail: actionSession.user.email,
+      repositoryId: repoId,
+    })
+    revalidatePath(`/repositories/${repoId}`)
+  }
 
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Repository detail"
         title={repo.fullName}
         description="Workflow scan status, grouped findings, eligible auto-fixes, and recent scan history."
         action={
-          <Button className="bg-primary text-primary-foreground hover:bg-primary/80">
-            <Play className="size-4" /> Run scan
-          </Button>
+          <form action={runScanAction}>
+            <Button
+              type="submit"
+              className="bg-primary text-primary-foreground hover:bg-primary/80"
+            >
+              <Play className="size-4" /> Run scan
+            </Button>
+          </form>
         }
       />
       <section className="mt-5 grid gap-4 md:grid-cols-4">
@@ -66,6 +88,30 @@ export default async function RepositoryDetailPage({
       </section>
       <section className="mt-5">
         <RepositoryFindingsTable findings={data.findings} />
+      </section>
+      <section className="mt-5 rounded-md border bg-card p-4 text-card-foreground">
+        <h2 className="text-sm font-semibold">Recent scans</h2>
+        <div className="mt-3 divide-y divide-border text-sm">
+          {data.scanHistory.length > 0 ? (
+            data.scanHistory.map((scan) => (
+              <div
+                key={scan.id}
+                className="grid gap-2 py-3 md:grid-cols-[1fr_1fr_2fr]"
+              >
+                <span className="font-medium capitalize">{scan.status}</span>
+                <span className="text-muted-foreground">
+                  {scan.triggerType.replace("_", " ")}
+                </span>
+                <span className="text-muted-foreground">
+                  {formatScanTime(scan.completedAt)}
+                  {scan.errorMessage ? ` - ${scan.errorMessage}` : ""}
+                </span>
+              </div>
+            ))
+          ) : (
+            <p className="py-3 text-muted-foreground">No scans have run yet.</p>
+          )}
+        </div>
       </section>
     </AppShell>
   )

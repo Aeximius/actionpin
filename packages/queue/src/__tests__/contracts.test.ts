@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import {
   aiGeneratePayloadSchema,
+  prScanPayloadSchema,
   queueNames,
+  repoScanJobId,
   repoScanPayloadSchema,
 } from "../index.js"
 
@@ -37,6 +39,31 @@ describe("queue contracts", () => {
         triggerType: "unknown",
       })
     ).toThrow()
+  })
+
+  it("uses persisted scan ids for repo scan job deduplication", () => {
+    expect(
+      repoScanJobId({
+        repositoryId: "repo_123",
+        scanId: "scan_123",
+        installationId: "inst_123",
+        triggerType: "manual",
+      })
+    ).toBe("repo-scan__repo_123__scan_123")
+  })
+
+  it("validates pull request scan payloads with an optional persisted scan id", () => {
+    expect(() =>
+      prScanPayloadSchema.parse({
+        repositoryId: "repo_123",
+        scanId: "scan_123",
+        pullRequestNumber: 42,
+        headSha: "abcdef1",
+        baseSha: "1234567",
+        installationId: "inst_123",
+        changedWorkflowPaths: [".github/workflows/ci.yml"],
+      })
+    ).not.toThrow()
   })
 
   it("validates AI generation payloads", () => {

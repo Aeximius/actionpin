@@ -3,6 +3,7 @@ import { toNextJsHandler } from "better-auth/next-js"
 import { type NextRequest, NextResponse } from "next/server"
 
 import { completeGitHubInstallation } from "../../../../lib/data-access"
+import { fetchGitHubUserProfile } from "../../../../lib/github-user"
 
 const authHandler = toNextJsHandler(auth)
 
@@ -81,56 +82,6 @@ async function exchangeGitHubAppCode({
   return payload.access_token
 }
 
-async function fetchGitHubUser(accessToken: string) {
-  const [userResponse, emailsResponse] = await Promise.all([
-    fetch("https://api.github.com/user", {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${accessToken}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    }),
-    fetch("https://api.github.com/user/emails", {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${accessToken}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    }),
-  ])
-
-  if (!userResponse.ok) {
-    throw new Error(`GitHub user fetch failed with status ${userResponse.status}`)
-  }
-
-  const user = (await userResponse.json()) as {
-    id: number
-    login: string
-    email: string | null
-    name: string | null
-    avatar_url: string | null
-  }
-  const emails = emailsResponse.ok
-    ? ((await emailsResponse.json()) as Array<{
-        email: string
-        primary: boolean
-        verified: boolean
-      }>)
-    : []
-  const primaryEmail =
-    emails.find((email) => email.primary && email.verified)?.email ??
-    emails.find((email) => email.verified)?.email ??
-    user.email
-
-  return {
-    id: user.id,
-    login: user.login,
-    email: primaryEmail,
-    name: user.name,
-    avatarUrl: user.avatar_url,
-  }
-}
-
 export async function GET(request: NextRequest) {
   if (request.nextUrl.searchParams.has("installation_id")) {
     const session = await auth.api.getSession({ headers: request.headers })
@@ -160,7 +111,7 @@ export async function GET(request: NextRequest) {
           request.nextUrl.origin
         ).toString(),
       })
-      const githubUser = await fetchGitHubUser(accessToken)
+      const githubUser = await fetchGitHubUserProfile(accessToken)
       await completeGitHubInstallation({
         authUserId: session.user.id,
         fallbackEmail: session.user.email,

@@ -6,10 +6,21 @@ import {
   parseGitHubWebhookEnvOrThrow,
   parseQueueEnvOrThrow,
 } from "@workspace/config"
+import {
+  and,
+  createDb,
+  eq,
+  findings as dbFindings,
+  installations,
+  or,
+  repositories,
+  scans,
+} from "@workspace/db"
 import { verifyWebhookSignature } from "@workspace/github"
 import {
   createActionPinQueues,
   fixPrCreatePayloadSchema,
+  queueJobId,
   prScanPayloadSchema,
   repoScanPayloadSchema,
   workflowPathChanged,
@@ -28,6 +39,23 @@ import {
 } from "./demo-data.js"
 
 const app = new Hono()
+
+type ApiDbGlobal = typeof globalThis & {
+  actionPinApiDb?: ReturnType<typeof createDb>
+}
+
+function getApiDb(databaseUrl: string) {
+  const globalForDb = globalThis as ApiDbGlobal
+
+  globalForDb.actionPinApiDb ??= createDb(databaseUrl)
+  return globalForDb.actionPinApiDb.db
+}
+
+function isUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+    value
+  )
+}
 
 app.use(logger())
 
@@ -69,7 +97,7 @@ app.post("/webhooks/github", async (c) => {
         organizationId: String(installation.id),
         trigger: event === "installation" ? "created" : "repositories_added",
       },
-      { jobId: `${event}:${deliveryId}` }
+      { jobId: queueJobId(event, deliveryId) }
     )
   }
 
@@ -78,6 +106,7 @@ app.post("/webhooks/github", async (c) => {
       .object({
         installation: z.object({ id: z.number() }),
         repository: z.object({ id: z.number() }),
+        action: z.string(),
         pull_request: z.object({
           number: z.number(),
           head: z.object({ sha: z.string() }),
@@ -85,26 +114,93 @@ app.post("/webhooks/github", async (c) => {
         }),
       })
       .parse(body)
+
+    if (
+      !["opened", "reopened", "ready_for_review", "synchronize"].includes(
+        pullRequestPayload.action
+      )
+    ) {
+      await queues.connection.quit()
+      return c.json({ ok: true, event, deliveryId, queued: false })
+    }
+
+    const db = getApiDb(env.DATABASE_URL)
+    const [repository] = await db
+      .select({
+        id: repositories.id,
+        installationId: repositories.installationId,
+      })
+      .from(repositories)
+      .where(eq(repositories.githubRepoId, pullRequestPayload.repository.id))
+      .limit(1)
+
+    if (!repository) {
+      console.warn("Skipping PR webhook for unsynced repository", {
+        githubRepoId: pullRequestPayload.repository.id,
+        deliveryId,
+      })
+      await queues.connection.quit()
+      return c.json({ ok: true, event, deliveryId, queued: false })
+    }
+
+    const [scan] = await db
+      .insert(scans)
+      .values({
+        repositoryId: repository.id,
+        triggerType: "pull_request",
+        status: "queued",
+        headSha: pullRequestPayload.pull_request.head.sha,
+        githubEventId: deliveryId,
+      })
+      .returning({ id: scans.id })
+
+    if (!scan) {
+      await queues.connection.quit()
+      return c.json({ error: "Could not create pull request scan" }, 500)
+    }
+
     await queues.prScan.add(
       "pr.scan",
       prScanPayloadSchema.parse({
-        repositoryId: String(pullRequestPayload.repository.id),
+        repositoryId: repository.id,
+        scanId: scan.id,
         pullRequestNumber: pullRequestPayload.pull_request.number,
         headSha: pullRequestPayload.pull_request.head.sha,
         baseSha: pullRequestPayload.pull_request.base.sha,
-        installationId: String(pullRequestPayload.installation.id),
+        installationId: repository.installationId,
         changedWorkflowPaths: [],
       }),
-      { jobId: `pr:${deliveryId}` }
+      { jobId: queueJobId("pr", deliveryId) }
     )
   }
 
+  await queues.connection.quit()
   return c.json({ ok: true, event, deliveryId })
 })
 
 app.post("/webhooks/stripe", async (c) => {
   const payload = await c.req.text()
   return c.json({ ok: true, received: payload.length > 0 })
+})
+
+app.use("/api/*", async (c, next) => {
+  if (process.env.NODE_ENV !== "production") {
+    await next()
+    return
+  }
+
+  const path = new URL(c.req.url).pathname
+  const isRealQueueEndpoint =
+    (c.req.method === "POST" && /^\/api\/repos\/[^/]+\/scan$/u.test(path)) ||
+    (c.req.method === "POST" &&
+      /^\/api\/findings\/[^/]+\/create-fix-pr$/u.test(path)) ||
+    (c.req.method === "POST" && path === "/api/pr/changed-paths")
+
+  if (!isRealQueueEndpoint) {
+    return c.json({ error: "Endpoint is not enabled in production" }, 404)
+  }
+
+  await next()
 })
 
 app.get("/api/me", (c) =>
@@ -174,32 +270,86 @@ app.get("/api/repos/:repoId/findings", (c) => {
 
 app.post("/api/repos/:repoId/scan", async (c) => {
   const env = parseQueueEnvOrThrow()
+  const db = getApiDb(env.DATABASE_URL)
+  const [repository] = await db
+    .select({
+      repositoryId: repositories.id,
+      installationId: repositories.installationId,
+    })
+    .from(repositories)
+    .innerJoin(installations, eq(repositories.installationId, installations.id))
+    .where(eq(repositories.id, c.req.param("repoId")))
+    .limit(1)
+
+  if (!repository) {
+    return c.json({ error: "Repository not found" }, 404)
+  }
+
+  const [scan] = await db
+    .insert(scans)
+    .values({
+      repositoryId: repository.repositoryId,
+      triggerType: "manual",
+      status: "queued",
+    })
+    .returning({ id: scans.id })
+
+  if (!scan) {
+    return c.json({ error: "Could not create scan" }, 500)
+  }
+
   const queues = createActionPinQueues(env.REDIS_URL)
   const payload = repoScanPayloadSchema.parse({
-    repositoryId: c.req.param("repoId"),
-    scanId: crypto.randomUUID(),
-    installationId: "demo-installation",
+    repositoryId: repository.repositoryId,
+    scanId: scan.id,
+    installationId: repository.installationId,
     triggerType: "manual",
   })
   await queues.repoScan.add("repo.scan", payload, {
-    jobId: `${payload.repositoryId}:${payload.scanId}`,
+    jobId: queueJobId(payload.repositoryId, payload.scanId),
   })
+  await queues.connection.quit()
 
   return c.json({ queued: true, scanId: payload.scanId }, 202)
 })
 
 app.post("/api/findings/:findingId/create-fix-pr", async (c) => {
   const env = parseQueueEnvOrThrow()
+  const db = getApiDb(env.DATABASE_URL)
+  const findingId = c.req.param("findingId")
+  const [finding] = await db
+    .select({
+      id: dbFindings.id,
+      repositoryId: dbFindings.repositoryId,
+      installationId: repositories.installationId,
+    })
+    .from(dbFindings)
+    .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+    .where(
+      and(
+        eq(dbFindings.status, "open"),
+        isUuid(findingId)
+          ? or(eq(dbFindings.id, findingId), eq(dbFindings.fingerprint, findingId))
+          : eq(dbFindings.fingerprint, findingId)
+      )
+    )
+    .limit(1)
+
+  if (!finding) {
+    return c.json({ error: "Open finding not found" }, 404)
+  }
+
   const queues = createActionPinQueues(env.REDIS_URL)
   const payload = fixPrCreatePayloadSchema.parse({
-    repositoryId: "repo_demo",
-    installationId: "demo-installation",
-    findingIds: [c.req.param("findingId")],
-    requestedByUserId: "user_demo",
+    repositoryId: finding.repositoryId,
+    installationId: finding.installationId,
+    findingIds: [finding.id],
+    requestedByUserId: c.req.header("x-actionpin-user-id") ?? "api",
   })
   await queues.fixPrCreate.add("fix-pr.create", payload, {
-    jobId: `fix:${payload.repositoryId}:${payload.findingIds.join(",")}`,
+    jobId: queueJobId("fix", payload.repositoryId, payload.findingIds.join(",")),
   })
+  await queues.connection.quit()
 
   return c.json({ queued: true }, 202)
 })

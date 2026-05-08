@@ -192,11 +192,43 @@ export function buildActivityLogEntry({
   return {
     id: activity.id,
     eventType: activity.eventType,
+    eventLabel: formatActivityEventLabel(activity.eventType),
     actorType: activity.actorType,
     repositoryName,
     message: readActivityMessage(activity.metadataJson) ?? activity.eventType,
     createdAt: activity.createdAt.toISOString(),
   }
+}
+
+function formatActivityEventLabel(eventType: string): string {
+  const knownLabels: Record<string, string> = {
+    "scan.queued": "Scan queued",
+    "scan.running": "Scan running",
+    "scan.succeeded": "Scan completed",
+    "scan.failed": "Scan failed",
+    "installation.synced": "Installation synced",
+    "policy.rule_updated": "Policy updated",
+    "fix_pr.queued": "Remediation queued",
+    "fix_pr.created": "Remediation PR created",
+    "fix_pr.failed": "Remediation failed",
+  }
+
+  const knownLabel = knownLabels[eventType]
+
+  if (knownLabel) {
+    return knownLabel
+  }
+
+  return eventType
+    .split(".")
+    .flatMap((part) => part.split("_"))
+    .filter(Boolean)
+    .map((part) => capitalizeWord(part))
+    .join(" ")
+}
+
+function capitalizeWord(value: string) {
+  return value.slice(0, 1).toUpperCase() + value.slice(1)
 }
 
 function readActivityMessage(metadataJson: unknown): string | null {

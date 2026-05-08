@@ -1,4 +1,4 @@
-import { Queue } from "bullmq"
+import { Queue, type QueueOptions } from "bullmq"
 import { Redis } from "ioredis"
 import { z } from "zod"
 
@@ -43,6 +43,7 @@ export const repoScanPayloadSchema = z.object({
 
 export const prScanPayloadSchema = z.object({
   repositoryId: z.string().min(1),
+  scanId: z.string().min(1).optional(),
   pullRequestNumber: z.number().int().positive(),
   headSha: z.string().min(7),
   baseSha: z.string().min(7),
@@ -165,32 +166,31 @@ export function createActionPinQueues(redisUrl: string) {
     removeOnComplete: 1_000,
     removeOnFail: 5_000,
   } as const
+  const queueOptions = {
+    connection,
+    defaultJobOptions,
+    skipMetasUpdate: true,
+  } satisfies QueueOptions
 
   return {
     connection,
     installationSync: new Queue<InstallationSyncPayload>(queueNames.installationSync, {
-      connection,
-      defaultJobOptions,
+      ...queueOptions,
     }),
     repoScan: new Queue<RepoScanPayload>(queueNames.repoScan, {
-      connection,
-      defaultJobOptions,
+      ...queueOptions,
     }),
     prScan: new Queue<PrScanPayload>(queueNames.prScan, {
-      connection,
-      defaultJobOptions,
+      ...queueOptions,
     }),
     fixPrCreate: new Queue<FixPrCreatePayload>(queueNames.fixPrCreate, {
-      connection,
-      defaultJobOptions,
+      ...queueOptions,
     }),
     digestWeekly: new Queue<DigestWeeklyPayload>(queueNames.digestWeekly, {
-      connection,
-      defaultJobOptions,
+      ...queueOptions,
     }),
     aiGenerate: new Queue<AiGeneratePayload>(queueNames.aiGenerate, {
-      connection,
-      defaultJobOptions,
+      ...queueOptions,
     }),
   }
 }
@@ -200,9 +200,20 @@ export function workflowPathChanged(path: string): boolean {
 }
 
 export function repoScanJobId(payload: RepoScanPayload): string {
-  return `${payload.repositoryId}:${payload.headSha ?? payload.triggerType}`
+  return queueJobId("repo-scan", payload.repositoryId, payload.scanId)
 }
 
 export function prScanJobId(payload: PrScanPayload): string {
-  return `${payload.repositoryId}:pr:${payload.pullRequestNumber}:${payload.headSha}`
+  return queueJobId(
+    "pr-scan",
+    payload.repositoryId,
+    payload.pullRequestNumber,
+    payload.headSha
+  )
+}
+
+export function queueJobId(...parts: Array<number | string>): string {
+  return parts
+    .map((part) => String(part).replaceAll(":", "_"))
+    .join("__")
 }

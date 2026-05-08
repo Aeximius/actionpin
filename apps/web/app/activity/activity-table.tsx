@@ -9,10 +9,10 @@ import { DataTable } from "../components/data-table"
 
 const columns: ColumnDef<ActivityLogEntry>[] = [
   {
-    accessorKey: "eventType",
+    accessorKey: "eventLabel",
     header: "Event",
     cell: ({ row }) => (
-      <span className="font-medium">{row.original.eventType}</span>
+      <span className="font-medium">{row.original.eventLabel}</span>
     ),
   },
   {
@@ -46,6 +46,10 @@ export function ActivityTable() {
       columns={columns}
       data={data.activity}
       emptyMessage="No activity found."
+      pagination={{
+        initialPageSize: 10,
+        pageSizeOptions: [10, 25, 50],
+      }}
     />
   )
 }

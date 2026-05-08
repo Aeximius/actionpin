@@ -1,10 +1,20 @@
 import { notFound } from "next/navigation"
-import { BadgeDollarSign, LockKeyhole, ShieldCheck } from "lucide-react"
+import { CheckCircle2, CloudDownload, Info, Rocket, XCircle } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@workspace/ui/components/table"
+import { cn } from "@workspace/ui/lib/utils"
+import type { BillingPlan, BillingStatus } from "@workspace/types"
 
 import { AppShell } from "../components/app-shell"
-import { MetricTile, PageHeader } from "../components/ui-blocks"
+import { PageHeader } from "../components/ui-blocks"
 import { getBillingData } from "../lib/data-access"
 import { requireWorkspaceSession } from "../lib/server-session"
 
@@ -16,42 +26,260 @@ export default async function BillingPage() {
     notFound()
   }
 
+  const scannedRepoCount = billing.privateRepoScanningEnabled
+    ? billing.repositoryCount
+    : 0
+  const privateRepoUsagePercent = getUsagePercent(
+    billing.privateRepoCount,
+    billing.repositoryCount
+  )
+  const scannedRepoUsagePercent = getUsagePercent(
+    scannedRepoCount,
+    billing.repositoryCount
+  )
+
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Billing"
-        title="Plan and private repo access"
-        description="Private repository scanning, remediation PRs, policies, and weekly digests are gated by active subscription status."
-        action={
-          <Button className="bg-primary text-primary-foreground hover:bg-primary/80">
-            Open checkout
-          </Button>
-        }
+        title="Billing"
+        description="Manage your subscription, view payment history, and update billing details in one place."
       />
-      <section className="mt-5 grid gap-4 md:grid-cols-3">
-        <MetricTile
-          label="Current plan"
-          value={billing.plan}
-          detail={billing.billingStatus}
-          icon={BadgeDollarSign}
-        />
-        <MetricTile
-          label="Private repos"
-          value={String(billing.privateRepoCount)}
-          detail={
-            billing.privateRepoScanningEnabled
-              ? "Scanning enabled"
-              : "Requires active plan"
-          }
-          icon={LockKeyhole}
-        />
-        <MetricTile
-          label="Commercial readiness"
-          value={billing.billingStatus === "active" ? "live" : "pending"}
-          detail="Stripe webhook configured"
-          icon={ShieldCheck}
-        />
+
+      <section className="mt-6">
+        <h2 className="text-lg font-semibold text-foreground">
+          Subscription overview
+        </h2>
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <CurrentPlanCard
+            billingStatus={billing.billingStatus}
+            canManageBilling={billing.canManageBilling}
+            plan={billing.plan}
+          />
+          <UsageSummaryCard
+            items={[
+              {
+                label: "Private repositories",
+                value: String(billing.privateRepoCount),
+                percent: privateRepoUsagePercent,
+                tone: "primary",
+              },
+              {
+                label: "Repositories with scanning enabled",
+                value: String(scannedRepoCount),
+                percent: scannedRepoUsagePercent,
+                tone: "secondary",
+              },
+            ]}
+          />
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold text-foreground">
+          Billing history
+        </h2>
+        <div className="mt-4 overflow-hidden rounded-md border border-border bg-card text-card-foreground shadow-sm">
+          <Table>
+            <TableHeader className="bg-muted/50">
+              <TableRow className="hover:bg-transparent">
+                <TableHead>Date</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>Amount</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {billing.paymentHistory.length > 0 ? (
+                billing.paymentHistory.map((payment) => (
+                  <TableRow key={payment.id}>
+                    <TableCell>{payment.date}</TableCell>
+                    <TableCell>{payment.description}</TableCell>
+                    <TableCell>{payment.amount}</TableCell>
+                    <TableCell>
+                      <PaymentStatusBadge status={payment.status} />
+                    </TableCell>
+                    <TableCell>
+                      {payment.invoiceUrl ? (
+                        <a
+                          className="inline-flex items-center gap-2 font-medium text-foreground underline-offset-4 hover:underline"
+                          href={payment.invoiceUrl}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          Download invoice
+                          <CloudDownload className="size-4" />
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-2 text-muted-foreground italic">
+                          No action available
+                          <Info className="size-4" />
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell
+                    className="h-24 text-center text-muted-foreground"
+                    colSpan={5}
+                  >
+                    {billing.paymentHistoryAvailable
+                      ? "No payment history is available for this workspace."
+                      : "Payment history is temporarily unavailable."}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </section>
     </AppShell>
   )
+}
+
+function CurrentPlanCard({
+  billingStatus,
+  canManageBilling,
+  plan,
+}: {
+  billingStatus: BillingStatus
+  canManageBilling: boolean
+  plan: BillingPlan
+}) {
+  return (
+    <article className="rounded-md border border-border bg-card p-5 text-card-foreground shadow-sm">
+      <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
+        <h3 className="text-base font-semibold">Current plan</h3>
+        <BillingStatusBadge status={billingStatus} />
+      </div>
+      <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <span className="inline-flex rounded-md bg-secondary px-2.5 py-1 text-sm font-medium text-secondary-foreground">
+            {formatPlanLabel(plan)}
+          </span>
+          <div className="mt-3 flex items-baseline gap-1">
+            <span className="text-3xl font-semibold tracking-tight">
+              {formatBillingStatus(billingStatus)}
+            </span>
+            <span className="text-sm text-muted-foreground">status</span>
+          </div>
+        </div>
+        {canManageBilling ? (
+          <form action="/api/billing/portal" method="post">
+            <Button className="w-full sm:w-auto" type="submit">
+              Upgrade
+              <Rocket className="size-4" />
+            </Button>
+          </form>
+        ) : (
+          <Button className="w-full sm:w-auto" disabled type="button">
+            Upgrade
+            <Rocket className="size-4" />
+          </Button>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function UsageSummaryCard({
+  items,
+}: {
+  items: {
+    label: string
+    value: string
+    percent: number
+    tone: "primary" | "secondary"
+  }[]
+}) {
+  return (
+    <article className="rounded-md border border-border bg-card p-5 text-card-foreground shadow-sm">
+      <div className="border-b border-border pb-4">
+        <h3 className="text-base font-semibold">Usage summary</h3>
+      </div>
+      <div className="mt-5 grid gap-6 sm:grid-cols-2">
+        {items.map((item) => (
+          <div key={item.label}>
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-2xl font-semibold tracking-tight">
+                {item.value}
+              </p>
+              <p className="text-sm text-muted-foreground">{item.percent}%</p>
+            </div>
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn(
+                  "h-full rounded-full",
+                  item.tone === "primary" ? "bg-primary" : "bg-secondary"
+                )}
+                style={{ width: `${item.percent}%` }}
+              />
+            </div>
+            <p className="mt-3 text-sm text-muted-foreground">{item.label}</p>
+          </div>
+        ))}
+      </div>
+    </article>
+  )
+}
+
+function PaymentStatusBadge({
+  status,
+}: {
+  status: "paid" | "failed" | "open" | "void" | "uncollectible" | "draft"
+}) {
+  const isPaid = status === "paid"
+
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium capitalize",
+        isPaid
+          ? "bg-primary/10 text-primary"
+          : "bg-destructive/10 text-destructive"
+      )}
+    >
+      {isPaid ? (
+        <CheckCircle2 className="size-3.5" />
+      ) : (
+        <XCircle className="size-3.5" />
+      )}
+      {status.replace("_", " ")}
+    </span>
+  )
+}
+
+function BillingStatusBadge({ status }: { status: BillingStatus }) {
+  const isActive = status === "active" || status === "trialing"
+
+  return (
+    <span
+      className={cn(
+        "rounded-md px-2 py-1 text-xs font-medium capitalize",
+        isActive
+          ? "bg-primary/10 text-primary"
+          : "bg-destructive/10 text-destructive"
+      )}
+    >
+      {formatBillingStatus(status)}
+    </span>
+  )
+}
+
+function getUsagePercent(value: number, limit: number) {
+  if (limit <= 0) {
+    return 0
+  }
+
+  return Math.min(100, Math.round((value / limit) * 100))
+}
+
+function formatPlanLabel(plan: BillingPlan) {
+  return `${plan[0]?.toUpperCase() ?? ""}${plan.slice(1)} Plan`
+}
+
+function formatBillingStatus(status: BillingStatus) {
+  return status.replace("_", " ")
 }

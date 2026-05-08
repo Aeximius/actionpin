@@ -13,7 +13,6 @@ export default async function FindingsPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Findings"
         title="Workflow security findings"
         description="Each finding includes a rule explanation, exact workflow path, recommended action, and auto-fix eligibility."
       />

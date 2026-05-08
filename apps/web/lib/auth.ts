@@ -10,6 +10,8 @@ type SocialProviderConfig = {
   clientId: string
   clientSecret: string
   redirectURI?: string
+  scope?: string[]
+  disableDefaultScope?: boolean
 }
 
 type AuthGlobal = typeof globalThis & {
@@ -82,7 +84,9 @@ function getSocialProviders(baseUrl: string) {
     providers.github = {
       clientId: process.env.GITHUB_OAUTH_CLIENT_ID,
       clientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET,
-      redirectURI: `${baseUrl}/api/auth/github/callback`,
+      redirectURI: `${baseUrl}/api/auth/callback/github`,
+      disableDefaultScope: true,
+      scope: ["read:user", "user:email", "read:org"],
     }
   }
 
