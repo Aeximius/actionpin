@@ -104,7 +104,7 @@ function PricingCard({
         plan.isBestValue && "border-primary shadow-md shadow-primary/10"
       )}
     >
-      <CardHeader className="min-h-66">
+      <CardHeader className="flex min-h-72 flex-col">
         <div className="flex items-start justify-between gap-4">
           <PlanMark squareCount={plan.squareCount} />
           <span
@@ -118,9 +118,11 @@ function PricingCard({
             {plan.label}
           </span>
         </div>
-        <CardTitle className="mt-5 text-2xl">{plan.name}</CardTitle>
-        <CardDescription>{plan.description}</CardDescription>
-        <div className="mt-7">
+        <div className="mt-5 min-h-28">
+          <CardTitle className="text-2xl">{plan.name}</CardTitle>
+          <CardDescription className="mt-3">{plan.description}</CardDescription>
+        </div>
+        <div className="mt-auto pt-7">
           <div className="flex items-baseline gap-1">
             <span className="text-4xl font-semibold tracking-normal">
               {price.displayAmount}
