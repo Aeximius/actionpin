@@ -49,12 +49,13 @@ const Pricing = () => {
               Pricing
             </p>
             <h2 className="mt-4 text-3xl font-medium sm:text-4xl md:text-5xl">
-              Simple pricing for GitHub Actions security hardening.
+              Install first, then upgrade when private repos need guardrails.
             </h2>
             <p className="mt-4 max-w-2xl text-base text-muted-foreground sm:text-lg">
-              Start free on a public repository, then move into private-repo
-              scanning, GitHub-native guardrails, and reviewable remediation as
-              your team grows.
+              Start by installing the GitHub App on a public repository. Your
+              account is created from GitHub, your first scan starts, and paid
+              plans unlock private-repo scanning, PR guardrails, and reviewable
+              remediation as your team grows.
             </p>
           </div>
           <div className="grid border-t border-border md:grid-cols-3">
@@ -89,10 +90,10 @@ const Pricing = () => {
                 </ul>
                 <Button
                   nativeButton={false}
-                  render={<Link href="/pricing" prefetch={false} />}
+                  render={<Link href={plan.planName === "Free" ? "/install" : "/pricing"} prefetch={false} />}
                   className="mt-8 h-auto rounded-lg px-6 py-3 hover:bg-primary/80"
                 >
-                  See full pricing
+                  {plan.planName === "Free" ? "Install free" : "See full pricing"}
                 </Button>
               </div>
             ))}

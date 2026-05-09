@@ -21,6 +21,7 @@ import {
   repositories,
   scans,
   sql,
+  stripeWebhookEvents,
   subscriptions,
 } from "@workspace/db"
 import { verifyWebhookSignature } from "@workspace/github"
@@ -50,10 +51,10 @@ import {
   demoRepositories,
 } from "./demo-data.js"
 import {
-  mapStripeSubscriptionStatus,
-  readCurrentPeriodEnd,
+  chooseCanonicalSubscriptionState,
+  getStripeSubscriptionSyncInput,
+  isStripeEventStale,
   readStripeId,
-  readSubscriptionPlan,
 } from "./billing.js"
 
 const app = new Hono()
@@ -98,70 +99,137 @@ function isAuthorizedInternalApiRequest(c: Context) {
   return timingSafeEqual(expectedBuffer, suppliedBuffer)
 }
 
+function isDemoApiEnabled() {
+  return (
+    process.env.NODE_ENV !== "production" &&
+    process.env.ACTIONPIN_ENABLE_DEMO_API === "true"
+  )
+}
+
+function isDemoApiEndpoint(method: string, path: string) {
+  return (
+    (method === "GET" && path === "/api/me") ||
+    (method === "GET" && path === "/api/orgs") ||
+    (method === "GET" && /^\/api\/orgs\/[^/]+$/u.test(path)) ||
+    (method === "GET" && /^\/api\/orgs\/[^/]+\/repos$/u.test(path)) ||
+    (method === "GET" && /^\/api\/repos\/[^/]+$/u.test(path)) ||
+    (method === "GET" && /^\/api\/repos\/[^/]+\/findings$/u.test(path)) ||
+    (method === "GET" && /^\/api\/orgs\/[^/]+\/policy$/u.test(path)) ||
+    (method === "PUT" && /^\/api\/orgs\/[^/]+\/policy$/u.test(path)) ||
+    (method === "PUT" &&
+      /^\/api\/repos\/[^/]+\/policy-override$/u.test(path)) ||
+    (method === "GET" && /^\/api\/orgs\/[^/]+\/activity$/u.test(path)) ||
+    (method === "GET" && /^\/api\/orgs\/[^/]+\/billing$/u.test(path)) ||
+    (method === "POST" && /^\/api\/orgs\/[^/]+\/billing\/checkout$/u.test(path))
+  )
+}
+
+type ApiDb = ReturnType<typeof getApiDb>
+type ApiTransaction = Parameters<Parameters<ApiDb["transaction"]>[0]>[0]
+type ApiDbExecutor = ApiDb | ApiTransaction
+
 async function syncStripeSubscription({
   db,
+  eventCreatedAt,
   subscription,
 }: {
-  db: ReturnType<typeof getApiDb>
+  db: ApiDbExecutor
+  eventCreatedAt: Date
   subscription: Stripe.Subscription
 }) {
-  const organizationId = subscription.metadata.organizationId
-  const plan = readSubscriptionPlan(subscription)
-  const stripeCustomerId = readStripeId(subscription.customer)
+  const syncInput = getStripeSubscriptionSyncInput(subscription)
+
+  if (!syncInput) {
+    console.warn(
+      "Skipping Stripe subscription sync for unrelated subscription",
+      {
+        stripeSubscriptionId: subscription.id,
+      }
+    )
+    return
+  }
+
+  const [existingSubscription] = await db
+    .select({
+      lastStripeEventCreatedAt: subscriptions.lastStripeEventCreatedAt,
+    })
+    .from(subscriptions)
+    .where(
+      eq(subscriptions.stripeSubscriptionId, syncInput.stripeSubscriptionId)
+    )
+    .limit(1)
 
   if (
-    !organizationId ||
-    !isUuid(organizationId) ||
-    !plan ||
-    !stripeCustomerId
+    isStripeEventStale({
+      incomingEventCreatedAt: eventCreatedAt,
+      lastEventCreatedAt:
+        existingSubscription?.lastStripeEventCreatedAt ?? null,
+    })
   ) {
-    console.warn("Skipping Stripe subscription sync with incomplete metadata", {
-      stripeSubscriptionId: subscription.id,
-      organizationId,
-      planId: subscription.metadata.planId,
-      hasCustomer: Boolean(stripeCustomerId),
+    console.warn("Skipping stale Stripe subscription event", {
+      incomingEventCreatedAt: eventCreatedAt,
+      lastStripeEventCreatedAt: existingSubscription?.lastStripeEventCreatedAt,
+      stripeSubscriptionId: syncInput.stripeSubscriptionId,
     })
     return
   }
 
-  const status = mapStripeSubscriptionStatus(subscription.status)
-  const currentPeriodEnd = readCurrentPeriodEnd(subscription)
-
   await db
     .insert(subscriptions)
     .values({
-      organizationId,
-      stripeCustomerId,
-      stripeSubscriptionId: subscription.id,
-      plan,
-      status,
-      currentPeriodEnd,
+      organizationId: syncInput.organizationId,
+      stripeCustomerId: syncInput.stripeCustomerId,
+      stripeSubscriptionId: syncInput.stripeSubscriptionId,
+      stripeProductId: syncInput.stripeProductId,
+      stripePriceId: syncInput.stripePriceId,
+      plan: syncInput.plan,
+      status: syncInput.status,
+      currentPeriodEnd: syncInput.currentPeriodEnd,
+      lastStripeEventCreatedAt: eventCreatedAt,
     })
     .onConflictDoUpdate({
       target: subscriptions.stripeSubscriptionId,
       set: {
-        stripeCustomerId,
-        plan,
-        status,
-        currentPeriodEnd,
+        organizationId: syncInput.organizationId,
+        stripeCustomerId: syncInput.stripeCustomerId,
+        stripeProductId: syncInput.stripeProductId,
+        stripePriceId: syncInput.stripePriceId,
+        plan: syncInput.plan,
+        status: syncInput.status,
+        currentPeriodEnd: syncInput.currentPeriodEnd,
+        lastStripeEventCreatedAt: eventCreatedAt,
         updatedAt: sql`now()`,
       },
     })
 
+  const subscriptionRows = await db
+    .select({
+      createdAt: subscriptions.createdAt,
+      currentPeriodEnd: subscriptions.currentPeriodEnd,
+      lastStripeEventCreatedAt: subscriptions.lastStripeEventCreatedAt,
+      plan: subscriptions.plan,
+      status: subscriptions.status,
+    })
+    .from(subscriptions)
+    .where(eq(subscriptions.organizationId, syncInput.organizationId))
+
+  const canonicalSubscription =
+    chooseCanonicalSubscriptionState(subscriptionRows)
+
   await db
     .update(organizations)
     .set({
-      plan,
-      billingStatus: status,
+      plan: canonicalSubscription.plan,
+      billingStatus: canonicalSubscription.billingStatus,
       updatedAt: sql`now()`,
     })
-    .where(eq(organizations.id, organizationId))
+    .where(eq(organizations.id, syncInput.organizationId))
 
   await updateOrganizationRepositoryEntitlements({
     db,
-    organizationId,
-    plan,
-    billingStatus: status,
+    organizationId: syncInput.organizationId,
+    plan: canonicalSubscription.plan,
+    billingStatus: canonicalSubscription.billingStatus,
   })
 }
 
@@ -171,7 +239,7 @@ async function updateOrganizationRepositoryEntitlements({
   plan,
   billingStatus,
 }: {
-  db: ReturnType<typeof getApiDb>
+  db: ApiDbExecutor
   organizationId: string
   plan: BillingPlan
   billingStatus: BillingStatus
@@ -216,7 +284,7 @@ async function isRepositoryEligibleForPlan({
   db,
   repositoryId,
 }: {
-  db: ReturnType<typeof getApiDb>
+  db: ApiDbExecutor
   repositoryId: string
 }) {
   const [repository] = await db
@@ -424,38 +492,78 @@ app.post("/webhooks/stripe", async (c) => {
   }
 
   const db = getApiDb(env.DATABASE_URL)
+  const eventCreatedAt = new Date(event.created * 1000)
 
-  if (event.type === "checkout.session.completed") {
-    const session = event.data.object as Stripe.Checkout.Session
-    const subscriptionId = readStripeId(session.subscription)
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [processedEvent] = await tx
+        .insert(stripeWebhookEvents)
+        .values({
+          id: event.id,
+          eventType: event.type,
+          stripeCreatedAt: eventCreatedAt,
+        })
+        .onConflictDoNothing()
+        .returning({ id: stripeWebhookEvents.id })
 
-    if (subscriptionId) {
-      const subscription = await stripe.subscriptions.retrieve(subscriptionId)
-      await syncStripeSubscription({ db, subscription })
-    }
-  }
+      if (!processedEvent) {
+        return { duplicate: true }
+      }
 
-  if (
-    event.type === "customer.subscription.created" ||
-    event.type === "customer.subscription.updated" ||
-    event.type === "customer.subscription.deleted"
-  ) {
-    await syncStripeSubscription({
-      db,
-      subscription: event.data.object as Stripe.Subscription,
+      if (event.type === "checkout.session.completed") {
+        const session = event.data.object as Stripe.Checkout.Session
+        const subscriptionId = readStripeId(session.subscription)
+
+        if (subscriptionId) {
+          const subscription =
+            await stripe.subscriptions.retrieve(subscriptionId)
+          await syncStripeSubscription({
+            db: tx,
+            eventCreatedAt,
+            subscription,
+          })
+        }
+      }
+
+      if (
+        event.type === "customer.subscription.created" ||
+        event.type === "customer.subscription.updated" ||
+        event.type === "customer.subscription.deleted"
+      ) {
+        await syncStripeSubscription({
+          db: tx,
+          eventCreatedAt,
+          subscription: event.data.object as Stripe.Subscription,
+        })
+      }
+
+      return { duplicate: false }
     })
-  }
 
-  return c.json({ ok: true, event: event.type })
+    return c.json({ duplicate: result.duplicate, event: event.type, ok: true })
+  } catch (error) {
+    console.error("Stripe webhook processing failed", {
+      error: error instanceof Error ? error.message : "Unknown error",
+      eventId: event.id,
+      eventType: event.type,
+    })
+
+    return c.json({ error: "Stripe webhook processing failed" }, 500)
+  }
 })
 
 app.use("/api/*", async (c, next) => {
+  const path = new URL(c.req.url).pathname
+
   if (process.env.NODE_ENV !== "production") {
+    if (isDemoApiEndpoint(c.req.method, path) && !isDemoApiEnabled()) {
+      return c.json({ error: "Demo API is not enabled" }, 404)
+    }
+
     await next()
     return
   }
 
-  const path = new URL(c.req.url).pathname
   const isRealQueueEndpoint =
     (c.req.method === "POST" && /^\/api\/repos\/[^/]+\/scan$/u.test(path)) ||
     (c.req.method === "POST" &&

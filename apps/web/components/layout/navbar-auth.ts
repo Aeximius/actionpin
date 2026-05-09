@@ -1,6 +1,6 @@
 export type NavbarPrimaryAction = {
-  href: "/dashboard" | "/sign-in"
-  label: "Dashboard" | "Sign in"
+  href: "/dashboard" | "/install"
+  label: "Dashboard" | "Install GitHub App"
 }
 
 export function getNavbarPrimaryAction(
@@ -14,7 +14,7 @@ export function getNavbarPrimaryAction(
   }
 
   return {
-    href: "/sign-in",
-    label: "Sign in",
+    href: "/install",
+    label: "Install GitHub App",
   }
 }

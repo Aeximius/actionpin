@@ -40,4 +40,28 @@ describe("production API authorization", () => {
       workflowPaths: [".github/workflows/ci.yml"],
     })
   })
+
+  it("blocks demo API endpoints unless demo mode is explicitly enabled", async () => {
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("ACTIONPIN_ENABLE_DEMO_API", "false")
+
+    const response = await app.request("/api/me")
+
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toEqual({
+      error: "Demo API is not enabled",
+    })
+  })
+
+  it("allows demo API endpoints only in explicit non-production demo mode", async () => {
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("ACTIONPIN_ENABLE_DEMO_API", "true")
+
+    const response = await app.request("/api/me")
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      user: { id: "user_demo" },
+    })
+  })
 })

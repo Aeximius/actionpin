@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest"
 import type Stripe from "stripe"
 
 import {
+  chooseCanonicalSubscriptionState,
+  getStripeSubscriptionSyncInput,
+  isStripeEventStale,
   mapStripeSubscriptionStatus,
   readSubscriptionPlan,
 } from "../billing.js"
@@ -9,10 +12,12 @@ import {
 function buildSubscription({
   metadata = {},
   priceId,
+  productId,
   status = "active",
 }: {
   metadata?: Record<string, string>
   priceId?: string
+  productId?: string
   status?: Stripe.Subscription.Status
 }) {
   return {
@@ -23,7 +28,7 @@ function buildSubscription({
         ? [
             {
               current_period_end: 1_900_000_000,
-              price: { id: priceId },
+              price: { id: priceId, product: productId },
             },
           ]
         : [],
@@ -57,15 +62,83 @@ describe("Stripe billing helpers", () => {
     ).toBe("team")
   })
 
-  it("falls back to metadata when price ids are unavailable", () => {
+  it("does not fall back to metadata when configured price ids are unavailable", () => {
     const subscription = buildSubscription({
       metadata: { planId: "enterprise" },
     })
 
-    expect(readSubscriptionPlan(subscription, {})).toBe("enterprise")
+    expect(readSubscriptionPlan(subscription, {})).toBeNull()
   })
 
   it("normalizes unpaid Stripe subscriptions as past due", () => {
     expect(mapStripeSubscriptionStatus("unpaid")).toBe("past_due")
+  })
+
+  it("requires configured Stripe price ids instead of trusting metadata", () => {
+    const subscription = buildSubscription({
+      metadata: { planId: "team" },
+      priceId: "price_unknown",
+    })
+
+    expect(readSubscriptionPlan(subscription, {})).toBeNull()
+  })
+
+  it("fails closed when configured Stripe product and price ids disagree", () => {
+    const subscription = buildSubscription({
+      priceId: "price_starter_monthly",
+      productId: "prod_team",
+    })
+
+    expect(
+      readSubscriptionPlan(subscription, {
+        STRIPE_STARTER_MONTHLY_PRICE_ID: "price_starter_monthly",
+        STRIPE_TEAM_PRODUCT_ID: "prod_team",
+      })
+    ).toBeNull()
+  })
+
+  it("rejects ActionPin subscriptions that cannot be tied to an organization", () => {
+    const subscription = buildSubscription({
+      priceId: "price_team_monthly",
+    })
+
+    expect(() =>
+      getStripeSubscriptionSyncInput(subscription, {
+        STRIPE_TEAM_MONTHLY_PRICE_ID: "price_team_monthly",
+      })
+    ).toThrow("missing organization metadata")
+  })
+
+  it("ignores stale subscription events for the same Stripe subscription", () => {
+    expect(
+      isStripeEventStale({
+        incomingEventCreatedAt: new Date("2026-01-01T00:00:00Z"),
+        lastEventCreatedAt: new Date("2026-01-01T00:00:01Z"),
+      })
+    ).toBe(true)
+  })
+
+  it("keeps an active subscription as canonical when an old duplicate is canceled", () => {
+    expect(
+      chooseCanonicalSubscriptionState([
+        {
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          currentPeriodEnd: new Date("2026-02-01T00:00:00Z"),
+          lastStripeEventCreatedAt: new Date("2026-01-02T00:00:00Z"),
+          plan: "starter",
+          status: "canceled",
+        },
+        {
+          createdAt: new Date("2026-01-03T00:00:00Z"),
+          currentPeriodEnd: new Date("2026-02-03T00:00:00Z"),
+          lastStripeEventCreatedAt: new Date("2026-01-03T00:00:00Z"),
+          plan: "team",
+          status: "active",
+        },
+      ])
+    ).toEqual({
+      billingStatus: "active",
+      plan: "team",
+    })
   })
 })

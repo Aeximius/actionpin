@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button"
 
 const steps = [
   {
-    title: "Connect GitHub",
+    title: "Install the GitHub App",
     description:
-      "Install the GitHub App once and select the repositories whose workflows you want to review and protect.",
+      "Choose the repositories you want to protect. action pin uses the GitHub install to create or sign in to your workspace automatically.",
   },
   {
     title: "Scan workflow YAML",
@@ -39,7 +39,7 @@ const Working = () => {
               How It Works
             </p>
             <h2 className="mt-4 text-3xl font-medium sm:text-4xl md:text-5xl">
-              Roll out GitHub Actions hardening in three steps.
+              Start from GitHub installation, not another signup form.
             </h2>
           </motion.div>
           <motion.div
@@ -83,10 +83,10 @@ const Working = () => {
                 </div>
                 <Button
                   nativeButton={false}
-                  render={<Link href="/pricing" prefetch={false} />}
+                  render={<Link href={index === 0 ? "/install" : "/pricing"} prefetch={false} />}
                   className="h-auto w-fit rounded-lg px-6 py-3 hover:bg-primary/80"
                 >
-                  View pricing
+                  {index === 0 ? "Install GitHub App" : "View pricing"}
                 </Button>
               </motion.div>
             ))}

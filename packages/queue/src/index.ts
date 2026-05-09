@@ -50,7 +50,9 @@ export const prScanPayloadSchema = z.object({
   headSha: z.string().min(7),
   baseSha: z.string().min(7),
   installationId: z.string().min(1),
-  changedWorkflowPaths: z.array(z.string().regex(/^\.github\/workflows\/.+\.ya?ml$/u)),
+  changedWorkflowPaths: z.array(
+    z.string().regex(/^\.github\/workflows\/.+\.ya?ml$/u)
+  ),
 })
 
 export const fixPrCreatePayloadSchema = z.object({
@@ -167,7 +169,9 @@ export const aiGeneratePayloadSchema = z.object({
   request: aiGenerateRequestSchema,
 })
 
-export type InstallationSyncPayload = z.infer<typeof installationSyncPayloadSchema>
+export type InstallationSyncPayload = z.infer<
+  typeof installationSyncPayloadSchema
+>
 export type RepoScanPayload = z.infer<typeof repoScanPayloadSchema>
 export type PrScanPayload = z.infer<typeof prScanPayloadSchema>
 export type FixPrCreatePayload = z.infer<typeof fixPrCreatePayloadSchema>
@@ -175,6 +179,8 @@ export type RemediationRunPayload = z.infer<typeof remediationRunPayloadSchema>
 export type DigestWeeklyPayload = z.infer<typeof digestWeeklyPayloadSchema>
 export type AiGenerateRequest = z.infer<typeof aiGenerateRequestSchema>
 export type AiGeneratePayload = z.infer<typeof aiGeneratePayloadSchema>
+
+export const defaultWeeklyDigestPattern = "0 0 9 * * 1"
 
 export function createRedisConnection(redisUrl: string): Redis {
   return new Redis(redisUrl, {
@@ -202,9 +208,12 @@ export function createActionPinQueues(redisUrl: string) {
 
   return {
     connection,
-    installationSync: new Queue<InstallationSyncPayload>(queueNames.installationSync, {
-      ...queueOptions,
-    }),
+    installationSync: new Queue<InstallationSyncPayload>(
+      queueNames.installationSync,
+      {
+        ...queueOptions,
+      }
+    ),
     repoScan: new Queue<RepoScanPayload>(queueNames.repoScan, {
       ...queueOptions,
     }),
@@ -214,9 +223,12 @@ export function createActionPinQueues(redisUrl: string) {
     fixPrCreate: new Queue<FixPrCreatePayload>(queueNames.fixPrCreate, {
       ...queueOptions,
     }),
-    remediationRun: new Queue<RemediationRunPayload>(queueNames.remediationRun, {
-      ...queueOptions,
-    }),
+    remediationRun: new Queue<RemediationRunPayload>(
+      queueNames.remediationRun,
+      {
+        ...queueOptions,
+      }
+    ),
     digestWeekly: new Queue<DigestWeeklyPayload>(queueNames.digestWeekly, {
       ...queueOptions,
     }),
@@ -243,8 +255,29 @@ export function prScanJobId(payload: PrScanPayload): string {
   )
 }
 
+export function weeklyDigestSchedulerId(organizationId: string): string {
+  return queueJobId("weekly-digest", organizationId)
+}
+
+export function upsertWeeklyDigestSchedule({
+  digestWeeklyQueue,
+  organizationId,
+  pattern = defaultWeeklyDigestPattern,
+}: {
+  digestWeeklyQueue: Queue<DigestWeeklyPayload>
+  organizationId: string
+  pattern?: string
+}) {
+  return digestWeeklyQueue.upsertJobScheduler(
+    weeklyDigestSchedulerId(organizationId),
+    { pattern },
+    {
+      name: queueNames.digestWeekly,
+      data: { organizationId },
+    }
+  )
+}
+
 export function queueJobId(...parts: Array<number | string>): string {
-  return parts
-    .map((part) => String(part).replaceAll(":", "_"))
-    .join("__")
+  return parts.map((part) => String(part).replaceAll(":", "_")).join("__")
 }

@@ -433,7 +433,9 @@ export const remediationRuns = pgTable(
     requestedByUserId: uuid("requested_by_user_id").references(() => users.id),
     scope: remediationRunScopeEnum("scope").notNull(),
     status: remediationRunStatusEnum("status").notNull().default("queued"),
-    summaryJson: jsonb("summary_json").notNull().default(sql`'{}'::jsonb`),
+    summaryJson: jsonb("summary_json")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     ...timestamps,
@@ -463,7 +465,9 @@ export const remediationRunFindings = pgTable(
       .notNull()
       .references(() => findings.id),
     result: text("result").notNull().default("queued"),
-    metadataJson: jsonb("metadata_json").notNull().default(sql`'{}'::jsonb`),
+    metadataJson: jsonb("metadata_json")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     ...timestamps,
   },
   (table) => [
@@ -567,19 +571,43 @@ export const subscriptions = pgTable(
       .references(() => organizations.id),
     stripeCustomerId: text("stripe_customer_id").notNull(),
     stripeSubscriptionId: text("stripe_subscription_id").notNull(),
+    stripeProductId: text("stripe_product_id"),
+    stripePriceId: text("stripe_price_id"),
     plan: planEnum("plan").notNull(),
     status: billingStatusEnum("status").notNull(),
     currentPeriodEnd: timestamp("current_period_end", {
       withTimezone: true,
     }).notNull(),
+    lastStripeEventCreatedAt: timestamp("last_stripe_event_created_at", {
+      withTimezone: true,
+    }),
     ...timestamps,
   },
   (table) => [
+    index("subscriptions_organization_status_idx").on(
+      table.organizationId,
+      table.status,
+      table.currentPeriodEnd
+    ),
     uniqueIndex("subscriptions_stripe_subscription_id_idx").on(
       table.stripeSubscriptionId
     ),
   ]
 )
+
+export const stripeWebhookEvents = pgTable("stripe_webhook_events", {
+  id: text("id").primaryKey(),
+  eventType: text("event_type").notNull(),
+  stripeCreatedAt: timestamp("stripe_created_at", {
+    withTimezone: true,
+  }).notNull(),
+  processedAt: timestamp("processed_at", {
+    withTimezone: true,
+  })
+    .notNull()
+    .defaultNow(),
+  ...timestamps,
+})
 
 export const organizationsRelations = relations(organizations, ({ many }) => ({
   repositories: many(repositories),

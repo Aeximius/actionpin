@@ -42,6 +42,7 @@ import {
   type FixPrCreatePayload,
   type RemediationRunPayload,
   type RepoScanPayload,
+  upsertWeeklyDigestSchedule,
 } from "@workspace/queue"
 import {
   type AiArtifactView,
@@ -78,10 +79,13 @@ type AppDbGlobal = typeof globalThis & {
   actionPinStripe?: Stripe
 }
 
+type MembershipRole = "owner" | "admin" | "viewer"
+
 type CurrentOrganization = {
   id: string
   githubLogin: string
   displayName: string
+  membershipRole: MembershipRole
   plan: BillingPlan
   billingStatus: BillingStatus
   aiPrivateRepoOptIn: boolean
@@ -114,6 +118,21 @@ type GitHubInstallationCandidate = {
   created_at: string
   updated_at: string
   suspended_at: string | null
+}
+
+export class BillingAuthorizationError extends Error {
+  constructor() {
+    super("Only workspace owners and admins can manage billing")
+    this.name = "BillingAuthorizationError"
+  }
+}
+
+export function isBillingManagerRole(role: MembershipRole) {
+  return role === "owner" || role === "admin"
+}
+
+export function shouldUseBillingPortalForCheckout(status: BillingStatus) {
+  return ["active", "trialing", "past_due"].includes(status)
 }
 
 function getRequiredEnv(name: string): string {
@@ -518,9 +537,14 @@ export async function completeGitHubInstallation({
   if (!existingPolicy) {
     await db.insert(orgPolicies).values({
       organizationId: organization.id,
-      policyJson: defaultOrgPolicy,
+      policyJson: orgPolicySchema.parse({
+        ...defaultOrgPolicy,
+        digestRecipients: [githubUser.email ?? fallbackEmail],
+      }),
     })
   }
+
+  await enqueueWeeklyDigestSchedule(organization.id)
 
   const githubRepositories = await installationOctokit.paginate(
     "GET /installation/repositories",
@@ -807,6 +831,26 @@ async function enqueueRepositoryScans(scanJobs: RepoScanPayload[]) {
   }
 }
 
+async function enqueueWeeklyDigestSchedule(organizationId: string) {
+  if (!process.env.REDIS_URL) {
+    console.warn("REDIS_URL is not configured; weekly digest is not scheduled")
+    return
+  }
+
+  const queues = createActionPinQueues(process.env.REDIS_URL)
+
+  try {
+    await upsertWeeklyDigestSchedule({
+      digestWeeklyQueue: queues.digestWeekly,
+      organizationId,
+      pattern: process.env.ACTIONPIN_WEEKLY_DIGEST_CRON,
+    })
+    console.info("Weekly digest schedule upserted", { organizationId })
+  } finally {
+    await queues.connection.quit()
+  }
+}
+
 async function enqueueFixPullRequest(payload: FixPrCreatePayload) {
   if (!process.env.REDIS_URL) {
     throw new Error("REDIS_URL is required to create remediation PRs")
@@ -1080,6 +1124,60 @@ export async function tryCompleteMissingGitHubInstallation({
   })
 }
 
+export async function completeGitHubInstallationForAuthenticatedUser({
+  authUserId,
+  fallbackEmail,
+  fallbackName,
+  fallbackAvatarUrl,
+  githubInstallationId,
+}: {
+  authUserId: string
+  fallbackEmail: string
+  fallbackName: string
+  fallbackAvatarUrl: string | null | undefined
+  githubInstallationId: number
+}): Promise<CompletedInstallation> {
+  const accessToken = await getGitHubAuthAccessToken(authUserId)
+
+  if (!accessToken) {
+    throw new Error("GitHub sign-in is required to complete installation")
+  }
+
+  const appConfig = getGitHubAppConfig()
+  const [githubUser, organizationsForUser] = await Promise.all([
+    fetchGitHubUserProfile(accessToken),
+    fetchGitHubUserOrganizations(accessToken),
+  ])
+  const [userInstallation, organizationInstallations] = await Promise.all([
+    getUserInstallationCandidate(githubUser.login, appConfig),
+    getOrganizationInstallationCandidates(
+      organizationsForUser.map((organization) => organization.login),
+      appConfig
+    ),
+  ])
+  const isInstallationAccessible = [
+    userInstallation,
+    ...organizationInstallations,
+  ].some(
+    (installation) =>
+      installation?.id === githubInstallationId &&
+      installation.suspended_at === null
+  )
+
+  if (!isInstallationAccessible) {
+    throw new Error("GitHub installation is not accessible to this user")
+  }
+
+  return completeGitHubInstallation({
+    authUserId,
+    fallbackEmail,
+    fallbackName,
+    fallbackAvatarUrl,
+    githubUser,
+    githubInstallationId,
+  })
+}
+
 export async function setOrganizationAiPrivateRepoOptIn({
   userEmail,
   enabled,
@@ -1276,7 +1374,11 @@ export async function getBillingData(userEmail: string) {
     privateRepoScanningEnabled: scannedRepositoryRows.some(
       (repository) => repository.isPrivate
     ),
-    canManageBilling: Boolean(stripeCustomerId && getStripeClient()),
+    canManageBilling: Boolean(
+      stripeCustomerId &&
+      getStripeClient() &&
+      isBillingManagerRole(organization.membershipRole)
+    ),
     paymentHistoryAvailable: paymentHistory.isAvailable,
     paymentHistory: paymentHistory.payments,
   }
@@ -1289,19 +1391,20 @@ export async function createBillingPortalUrl(userEmail: string) {
     return null
   }
 
+  if (!isBillingManagerRole(organization.membershipRole)) {
+    throw new BillingAuthorizationError()
+  }
+
   const stripe = getStripeClient()
-  const stripeCustomerId = await getLatestStripeCustomerId(organization.id)
+  const stripeCustomerId =
+    (await getManageableStripeCustomerId(organization.id)) ??
+    (await getLatestStripeCustomerId(organization.id))
 
   if (!stripe || !stripeCustomerId) {
     return null
   }
 
-  const session = await stripe.billingPortal.sessions.create({
-    customer: stripeCustomerId,
-    return_url: `${getAppUrl()}/billing`,
-  })
-
-  return session.url
+  return createBillingPortalSessionUrl(stripe, stripeCustomerId)
 }
 
 export async function createBillingCheckoutUrl({
@@ -1321,10 +1424,22 @@ export async function createBillingCheckoutUrl({
     return null
   }
 
+  if (!isBillingManagerRole(organization.membershipRole)) {
+    throw new BillingAuthorizationError()
+  }
+
   const stripe = getStripeClient()
 
   if (!stripe) {
     return null
+  }
+
+  const manageableStripeCustomerId = await getManageableStripeCustomerId(
+    organization.id
+  )
+
+  if (manageableStripeCustomerId) {
+    return createBillingPortalSessionUrl(stripe, manageableStripeCustomerId)
   }
 
   const stripeCustomerId = await getLatestStripeCustomerId(organization.id)
@@ -1333,23 +1448,40 @@ export async function createBillingCheckoutUrl({
     planId,
     interval,
   }
-  const session = await stripe.checkout.sessions.create({
-    mode: "subscription",
-    success_url: `${getAppUrl()}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${getAppUrl()}/pricing?checkout=cancelled`,
-    client_reference_id: organization.id,
-    customer: stripeCustomerId ?? undefined,
-    customer_email: stripeCustomerId ? undefined : userEmail,
-    line_items: [
-      {
-        price: stripePriceId,
-        quantity: 1,
-      },
-    ],
-    metadata,
-    subscription_data: {
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "subscription",
+      success_url: `${getAppUrl()}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${getAppUrl()}/pricing?checkout=cancelled`,
+      client_reference_id: organization.id,
+      customer: stripeCustomerId ?? undefined,
+      customer_email: stripeCustomerId ? undefined : userEmail,
+      line_items: [
+        {
+          price: stripePriceId,
+          quantity: 1,
+        },
+      ],
       metadata,
+      subscription_data: {
+        metadata,
+      },
     },
+    {
+      idempotencyKey: `actionpin-checkout-${organization.id}-${planId}-${interval}`,
+    }
+  )
+
+  return session.url
+}
+
+async function createBillingPortalSessionUrl(
+  stripe: Stripe,
+  stripeCustomerId: string
+) {
+  const session = await stripe.billingPortal.sessions.create({
+    customer: stripeCustomerId,
+    return_url: `${getAppUrl()}/billing`,
   })
 
   return session.url
@@ -1366,6 +1498,35 @@ async function getLatestStripeCustomerId(organizationId: string) {
     .limit(1)
 
   return subscription?.stripeCustomerId ?? null
+}
+
+async function getManageableStripeCustomerId(organizationId: string) {
+  const [subscription] = await getAppDb()
+    .select({
+      status: subscriptions.status,
+      stripeCustomerId: subscriptions.stripeCustomerId,
+    })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.organizationId, organizationId),
+        inArray(subscriptions.status, ["active", "trialing", "past_due"])
+      )
+    )
+    .orderBy(
+      desc(subscriptions.currentPeriodEnd),
+      desc(subscriptions.updatedAt)
+    )
+    .limit(1)
+
+  if (
+    !subscription ||
+    !shouldUseBillingPortalForCheckout(subscription.status)
+  ) {
+    return null
+  }
+
+  return subscription.stripeCustomerId
 }
 
 async function getBillingPaymentHistory(
@@ -1986,6 +2147,7 @@ async function getCurrentOrganization(
       id: organizations.id,
       githubLogin: organizations.githubLogin,
       displayName: organizations.displayName,
+      membershipRole: organizationMemberships.role,
       plan: organizations.plan,
       billingStatus: organizations.billingStatus,
       aiPrivateRepoOptIn: organizations.aiPrivateRepoOptIn,

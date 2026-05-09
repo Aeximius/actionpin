@@ -20,6 +20,18 @@ function hasEnvPair(clientIdName: string, clientSecretName: string) {
   return Boolean(process.env[clientIdName] && process.env[clientSecretName])
 }
 
+function hasEnvPairWithFallback(
+  clientIdName: string,
+  clientSecretName: string,
+  fallbackClientIdName: string,
+  fallbackClientSecretName: string
+) {
+  return Boolean(
+    (process.env[clientIdName] ?? process.env[fallbackClientIdName]) &&
+      (process.env[clientSecretName] ?? process.env[fallbackClientSecretName])
+  )
+}
+
 export default async function SignInPage() {
   const session = await auth.api.getSession({
     headers: await headers(),
@@ -29,9 +41,11 @@ export default async function SignInPage() {
     redirect("/dashboard")
   }
 
-  const githubEnabled = hasEnvPair(
+  const githubEnabled = hasEnvPairWithFallback(
     "GITHUB_OAUTH_CLIENT_ID",
-    "GITHUB_OAUTH_CLIENT_SECRET"
+    "GITHUB_OAUTH_CLIENT_SECRET",
+    "GITHUB_APP_CLIENT_ID",
+    "GITHUB_APP_CLIENT_SECRET"
   )
   const googleEnabled = hasEnvPair("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
 

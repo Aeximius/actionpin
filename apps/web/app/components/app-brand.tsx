@@ -10,6 +10,7 @@ type AppBrandProps = {
   href?: string
   imageAlt?: string
   imageClassName?: string
+  darkImageSrc?: string
   imageSrc?: string
   priority?: boolean
   showText?: boolean
@@ -19,9 +20,10 @@ type AppBrandProps = {
 function AppBrandContent({
   collapsedImageClassName,
   collapsedImageSrc,
+  darkImageSrc = "/logos/actionpin_logo.svg",
   imageAlt = "ActionPin",
   imageClassName,
-  imageSrc = "/logos/actionpin_logo.svg",
+  imageSrc = "/logos/actionpin_logo_light.svg",
   priority = false,
   showText = true,
   textClassName,
@@ -35,7 +37,19 @@ function AppBrandContent({
         height={40}
         priority={priority}
         className={cn(
-          "h-10 w-auto shrink-0",
+          "h-10 w-auto shrink-0 dark:hidden",
+          collapsedImageSrc && "group-data-[collapsible=icon]:hidden",
+          imageClassName
+        )}
+      />
+      <Image
+        src={darkImageSrc}
+        alt={imageAlt}
+        width={40}
+        height={40}
+        priority={priority}
+        className={cn(
+          "hidden h-10 w-auto shrink-0 dark:block",
           collapsedImageSrc && "group-data-[collapsible=icon]:hidden",
           imageClassName
         )}
@@ -66,6 +80,7 @@ export function AppBrand({
   className,
   collapsedImageClassName,
   collapsedImageSrc,
+  darkImageSrc,
   href = "/",
   imageAlt,
   imageClassName,
@@ -79,6 +94,7 @@ export function AppBrand({
       <AppBrandContent
         collapsedImageClassName={collapsedImageClassName}
         collapsedImageSrc={collapsedImageSrc}
+        darkImageSrc={darkImageSrc}
         imageAlt={imageAlt}
         imageClassName={imageClassName}
         imageSrc={imageSrc}

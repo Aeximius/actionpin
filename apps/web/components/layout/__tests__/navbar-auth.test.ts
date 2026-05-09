@@ -10,10 +10,10 @@ describe("getNavbarPrimaryAction", () => {
     })
   })
 
-  it("returns the sign-in CTA for unauthenticated users", () => {
+  it("returns the install CTA for unauthenticated users", () => {
     expect(getNavbarPrimaryAction(false)).toEqual({
-      href: "/sign-in",
-      label: "Sign in",
+      href: "/install",
+      label: "Install GitHub App",
     })
   })
 })

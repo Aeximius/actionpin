@@ -39,7 +39,12 @@ const FAQ_DATA = [
   {
     question: "What happens after installation?",
     answer:
-      "After installation, action pin syncs the selected repositories, discovers workflow files, runs initial scans, and gives your team a workspace for findings, policies, remediation PRs, and ongoing scan activity.",
+      "After installation, action pin signs you in with the GitHub account that installed the app, creates your workspace, syncs the selected repositories, discovers workflow files, runs initial scans, and gives your team a place to review findings, policies, remediation PRs, and ongoing scan activity.",
+  },
+  {
+    question: "Do I need to create an account before installing?",
+    answer:
+      "No. The recommended path is to install the GitHub App first. GitHub authorization creates or signs in to your action pin account, then action pin finishes repository sync and sends you into onboarding.",
   },
 ];
 

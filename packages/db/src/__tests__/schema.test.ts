@@ -5,6 +5,8 @@ import {
   remediationRuns,
   remediationRunScopeEnum,
   remediationRunStatusEnum,
+  stripeWebhookEvents,
+  subscriptions,
 } from "../schema.js"
 
 describe("remediation run schema", () => {
@@ -24,5 +26,12 @@ describe("remediation run schema", () => {
     ])
     expect(remediationRuns).toBeDefined()
     expect(remediationRunFindings).toBeDefined()
+  })
+
+  it("exports Stripe billing safety tables and columns", () => {
+    expect(subscriptions.stripePriceId).toBeDefined()
+    expect(subscriptions.stripeProductId).toBeDefined()
+    expect(subscriptions.lastStripeEventCreatedAt).toBeDefined()
+    expect(stripeWebhookEvents).toBeDefined()
   })
 })

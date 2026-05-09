@@ -95,10 +95,10 @@ const HeroSection = () => {
                             </span>
                         </h1>
                         <p className="text-lg font-normal text-muted-foreground">
-                            action pin scans GitHub Actions workflows for SHA pinning gaps,
-                            overbroad token permissions, <code>pull_request_target</code> risk,
-                            and other workflow security issues. Then it helps your team fix them
-                            with reviewable PRs and guardrails.
+                            Install the GitHub App, choose a repository, and action pin
+                            creates your workspace from GitHub while it scans for SHA pinning
+                            gaps, overbroad token permissions, <code>pull_request_target</code>{" "}
+                            risk, and other workflow security issues.
                         </p>
                         <div className="flex items-center gap-3 flex-wrap justify-center">
                             <div className="w-fit h-fit relative inline-flex overflow-hidden p-px rounded-xl">
@@ -106,8 +106,8 @@ const HeroSection = () => {
                                     <span className="absolute -inset-full animate-spin animation-duration-[4s] bg-[conic-gradient(from_0deg,var(--color-theme-primary)_0deg,var(--color-theme-primary)_40deg,transparent_60deg)]" />
                                     <span className="absolute -inset-full animate-spin animation-duration-[4s] bg-[conic-gradient(from_180deg,var(--color-theme-primary)_0deg,var(--color-theme-primary)_40deg,transparent_60deg)]" />
                                 </span>
-                                <Button nativeButton={false} render={<Link href="/pricing" />} variant={"outline"} className="h-auto px-6 py-3 outline cursor-pointer dark:bg-background dark:hover:bg-muted rounded-xl relative z-1">
-                                    Start free
+                                <Button nativeButton={false} render={<Link href="/install" />} variant={"outline"} className="h-auto px-6 py-3 outline cursor-pointer dark:bg-background dark:hover:bg-muted rounded-xl relative z-1">
+                                    Install the GitHub App
                                 </Button>
                             </div>
                             <Button nativeButton={false} render={<Link href="/blogs/blog_6" />} className="px-6 py-3 h-auto rounded-lg hover:bg-primary/80 cursor-pointer">
@@ -115,8 +115,8 @@ const HeroSection = () => {
                             </Button>
                         </div>
                         <p className="text-sm text-muted-foreground">
-                            Built for small engineering teams using GitHub Actions for CI, deploys,
-                            release automation, and repository bots.
+                            No separate signup step. GitHub installation creates your action pin
+                            account and starts the first repository sync.
                         </p>
                     </motion.div>
                     <div>

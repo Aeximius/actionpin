@@ -75,19 +75,28 @@ function getAuthDb() {
   return globalForAuth.actionPinAuthDb
 }
 
+function getOptionalEnvWithFallback(primaryName: string, fallbackName: string) {
+  return process.env[primaryName] ?? process.env[fallbackName]
+}
+
 function getSocialProviders(baseUrl: string) {
   const providers: {
     github?: SocialProviderConfig
     google?: SocialProviderConfig
   } = {}
+  const githubClientId = getOptionalEnvWithFallback(
+    "GITHUB_OAUTH_CLIENT_ID",
+    "GITHUB_APP_CLIENT_ID"
+  )
+  const githubClientSecret = getOptionalEnvWithFallback(
+    "GITHUB_OAUTH_CLIENT_SECRET",
+    "GITHUB_APP_CLIENT_SECRET"
+  )
 
-  if (
-    process.env.GITHUB_OAUTH_CLIENT_ID &&
-    process.env.GITHUB_OAUTH_CLIENT_SECRET
-  ) {
+  if (githubClientId && githubClientSecret) {
     providers.github = {
-      clientId: process.env.GITHUB_OAUTH_CLIENT_ID,
-      clientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET,
+      clientId: githubClientId,
+      clientSecret: githubClientSecret,
       redirectURI: `${baseUrl}/api/auth/callback/github`,
       disableDefaultScope: true,
       scope: ["read:user", "user:email", "read:org"],

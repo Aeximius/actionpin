@@ -57,6 +57,7 @@ export const queueEnvSchema = z
       .default("development"),
     DATABASE_URL: z.string().min(1),
     REDIS_URL: z.string().min(1),
+    ACTIONPIN_WEEKLY_DIGEST_CRON: z.string().min(1).default("0 0 9 * * 1"),
   })
   .merge(aiEnvSchema)
 

@@ -17,6 +17,16 @@ describe("github install state", () => {
     )
   })
 
+  it("supports install state before an app account exists", () => {
+    const state = {
+      returnOrigin: "http://localhost:3000",
+    }
+
+    expect(decodeGitHubInstallState(encodeGitHubInstallState(state))).toEqual(
+      state
+    )
+  })
+
   it("returns null for invalid state", () => {
     expect(decodeGitHubInstallState("not-json")).toBeNull()
     expect(decodeGitHubInstallState(null)).toBeNull()

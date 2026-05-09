@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import {
   aiGeneratePayloadSchema,
+  defaultWeeklyDigestPattern,
   prScanPayloadSchema,
   queueNames,
   remediationRunPayloadSchema,
   repoScanJobId,
   repoScanPayloadSchema,
+  weeklyDigestSchedulerId,
 } from "../index.js"
 
 describe("queue contracts", () => {
@@ -52,6 +54,11 @@ describe("queue contracts", () => {
         triggerType: "manual",
       })
     ).toBe("repo-scan__repo_123__scan_123")
+  })
+
+  it("defines a stable weekly digest scheduler contract", () => {
+    expect(defaultWeeklyDigestPattern).toBe("0 0 9 * * 1")
+    expect(weeklyDigestSchedulerId("org:123")).toBe("weekly-digest__org_123")
   })
 
   it("validates pull request scan payloads with an optional persisted scan id", () => {

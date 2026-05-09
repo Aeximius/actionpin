@@ -1,6 +1,6 @@
 type GitHubInstallState = {
   returnOrigin: string
-  userId: string
+  userId?: string
 }
 
 function encodeBase64Url(value: string) {
@@ -29,13 +29,15 @@ export function decodeGitHubInstallState(
       typeof parsedState === "object" &&
       parsedState !== null &&
       "returnOrigin" in parsedState &&
-      "userId" in parsedState &&
       typeof parsedState.returnOrigin === "string" &&
-      typeof parsedState.userId === "string"
+      (!("userId" in parsedState) || typeof parsedState.userId === "string")
     ) {
       return {
         returnOrigin: parsedState.returnOrigin,
-        userId: parsedState.userId,
+        userId:
+          "userId" in parsedState && typeof parsedState.userId === "string"
+            ? parsedState.userId
+            : undefined,
       }
     }
   } catch {

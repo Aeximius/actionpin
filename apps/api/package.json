@@ -21,7 +21,7 @@
     "@workspace/types": "workspace:*",
     "hono": "^4.11.2",
     "resend": "^6.7.1",
-    "stripe": "^20.1.0",
+    "stripe": "^22.1.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {

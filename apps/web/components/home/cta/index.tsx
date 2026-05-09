@@ -19,7 +19,7 @@ const CTA06 = () => {
                 transition={{ duration: 0.8, ease: "easeOut" }}
                 className="text-3xl font-medium text-white sm:text-4xl md:text-6xl"
               >
-                Start with one repository, then harden the rest.
+                Install once, then harden every workflow that matters.
               </motion.h2>
               <motion.p
                 initial={{ opacity: 0, y: 20 }}
@@ -28,9 +28,10 @@ const CTA06 = () => {
                 transition={{ duration: 0.8, delay: 0.1, ease: "easeOut" }}
                 className="max-w-2xl text-lg leading-relaxed text-white/85"
               >
-                Use action pin to prove the workflow on a public repository, then
-                roll into private repos, PR guardrails, and reviewable GitHub
-                Actions remediation.
+                Start by installing the GitHub App on one repository. action pin
+                creates your workspace from GitHub, runs the first scan, and lets
+                you expand into private repos, PR guardrails, and reviewable fixes
+                when you are ready.
               </motion.p>
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
@@ -45,11 +46,11 @@ const CTA06 = () => {
                   </span>
                   <Button
                     nativeButton={false}
-                    render={<Link href="/pricing" prefetch={false} />}
+                    render={<Link href="/install" prefetch={false} />}
                     variant="outline"
                     className="relative z-1 h-auto rounded-xl px-6 py-3 outline hover:bg-muted dark:bg-background dark:hover:bg-muted"
                   >
-                    Start free
+                    Install the GitHub App
                   </Button>
                 </div>
               </motion.div>

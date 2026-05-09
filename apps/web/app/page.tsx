@@ -21,7 +21,7 @@ import { buildPageMetadata } from "./site-metadata"
 export const metadata = buildPageMetadata({
   title: "GitHub Actions Security Scanner & Hardening",
   description:
-    "Harden GitHub Actions with workflow scanning, SHA pinning checks, token permission reviews, reviewable fix PRs, and GitHub-native PR guardrails for small engineering teams.",
+    "Install the action pin GitHub App to create your workspace, scan GitHub Actions workflows, review SHA pinning and token permission risks, and add GitHub-native PR guardrails.",
   path: "/",
 })
 

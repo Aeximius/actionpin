@@ -1,7 +1,14 @@
 import { Worker, type WorkerOptions } from "bullmq"
 
 import { parseQueueEnvOrThrow } from "@workspace/config"
-import { createDb, eq, repositories, scans } from "@workspace/db"
+import {
+  createDb,
+  eq,
+  installations,
+  organizations,
+  repositories,
+  scans,
+} from "@workspace/db"
 import {
   aiGeneratePayloadSchema,
   createActionPinQueues,
@@ -16,6 +23,7 @@ import {
   repoScanJobId,
   repoScanPayloadSchema,
   type RepoScanPayload,
+  upsertWeeklyDigestSchedule,
 } from "@workspace/queue"
 
 import {
@@ -27,6 +35,7 @@ import {
   processRemediationRun,
   processRepoScan,
 } from "./processors.js"
+import { createResendEmailSender } from "./email.js"
 
 const env = parseQueueEnvOrThrow()
 const connection = createRedisConnection(env.REDIS_URL)
@@ -50,7 +59,10 @@ function parsePositiveNumberEnv(name: string, defaultValue: number) {
 }
 
 const workerRedisUsageOptions = {
-  drainDelay: parsePositiveNumberEnv("ACTIONPIN_WORKER_DRAIN_DELAY_SECONDS", 300),
+  drainDelay: parsePositiveNumberEnv(
+    "ACTIONPIN_WORKER_DRAIN_DELAY_SECONDS",
+    300
+  ),
   stalledInterval: parsePositiveNumberEnv(
     "ACTIONPIN_WORKER_STALLED_INTERVAL_MS",
     300_000
@@ -88,6 +100,10 @@ const dependencies = {
     generalModel: env.ACTIONPIN_AI_MODEL_GENERAL,
     fastModel: env.ACTIONPIN_AI_MODEL_FAST,
   },
+  emailSender: createResendEmailSender({
+    emailFrom: getRequiredEnv("EMAIL_FROM"),
+    resendApiKey: getRequiredEnv("RESEND_API_KEY"),
+  }),
 }
 
 async function recoverQueuedRepositoryScans() {
@@ -128,10 +144,48 @@ async function recoverQueuedRepositoryScans() {
   })
 }
 
+async function scheduleWeeklyDigestForOrganization(organizationId: string) {
+  await upsertWeeklyDigestSchedule({
+    digestWeeklyQueue: queues.digestWeekly,
+    organizationId,
+    pattern: env.ACTIONPIN_WEEKLY_DIGEST_CRON,
+  })
+}
+
+async function scheduleWeeklyDigestsForActiveOrganizations() {
+  const activeOrganizations = await database.db
+    .select({ organizationId: organizations.id })
+    .from(organizations)
+    .innerJoin(
+      installations,
+      eq(organizations.id, installations.organizationId)
+    )
+    .where(eq(installations.status, "active"))
+    .groupBy(organizations.id)
+
+  await Promise.all(
+    activeOrganizations.map((organization) =>
+      scheduleWeeklyDigestForOrganization(organization.organizationId)
+    )
+  )
+
+  console.info("Weekly digest schedules upserted", {
+    organizationCount: activeOrganizations.length,
+  })
+}
+
 try {
   await recoverQueuedRepositoryScans()
 } catch (error) {
   console.error("Could not recover queued repository scans", {
+    error: error instanceof Error ? error.message : "Unknown error",
+  })
+}
+
+try {
+  await scheduleWeeklyDigestsForActiveOrganizations()
+} catch (error) {
+  console.error("Could not schedule weekly digests", {
     error: error instanceof Error ? error.message : "Unknown error",
   })
 }
@@ -145,8 +199,9 @@ const workers = [
         dependencies
       )
 
-      await Promise.all(
-        result.scanJobs.map((scanJob) => {
+      await Promise.all([
+        scheduleWeeklyDigestForOrganization(result.organizationId),
+        ...result.scanJobs.map((scanJob) => {
           const payload = repoScanPayloadSchema.parse({
             repositoryId: scanJob.repositoryId,
             scanId: scanJob.scanId,
@@ -158,8 +213,8 @@ const workers = [
           return queues.repoScan.add("repo.scan", payload, {
             jobId: repoScanJobId(payload),
           })
-        })
-      )
+        }),
+      ])
 
       return result
     },
@@ -187,13 +242,17 @@ const workers = [
   ),
   new Worker(
     queueNames.prScan,
-    async (job) => processPrScan(prScanPayloadSchema.parse(job.data), dependencies),
+    async (job) =>
+      processPrScan(prScanPayloadSchema.parse(job.data), dependencies),
     createWorkerOptions(5)
   ),
   new Worker(
     queueNames.fixPrCreate,
     async (job) =>
-      processFixPrCreate(fixPrCreatePayloadSchema.parse(job.data), dependencies),
+      processFixPrCreate(
+        fixPrCreatePayloadSchema.parse(job.data),
+        dependencies
+      ),
     createWorkerOptions(2)
   ),
   new Worker(
@@ -208,12 +267,16 @@ const workers = [
   new Worker(
     queueNames.digestWeekly,
     async (job) =>
-      processDigestWeekly(digestWeeklyPayloadSchema.parse(job.data), dependencies),
+      processDigestWeekly(
+        digestWeeklyPayloadSchema.parse(job.data),
+        dependencies
+      ),
     createWorkerOptions(2)
   ),
   new Worker(
     queueNames.aiGenerate,
-    async (job) => processAiGenerate(aiGeneratePayloadSchema.parse(job.data), dependencies),
+    async (job) =>
+      processAiGenerate(aiGeneratePayloadSchema.parse(job.data), dependencies),
     createWorkerOptions(2)
   ),
 ]

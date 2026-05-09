@@ -29,6 +29,7 @@ import {
   inArray,
   installations,
   not,
+  organizationMemberships,
   organizations,
   orgPolicies,
   remediationRunFindings,
@@ -37,6 +38,7 @@ import {
   repositories,
   scans,
   sql,
+  users,
   workflows,
 } from "@workspace/db"
 import {
@@ -65,12 +67,14 @@ import {
 } from "@workspace/types"
 
 import { nextSeenFindingStatus } from "./finding-lifecycle.js"
+import type { DigestEmail, EmailSender } from "./email.js"
 
 type AppDb = ReturnType<typeof createDb>["db"]
 
 interface ProcessorDependencies {
   db?: AppDb
   aiConfig?: AiGenerationConfig
+  emailSender?: EmailSender
   githubAppConfig?: GitHubAppConfig
 }
 
@@ -615,9 +619,11 @@ export async function processFixPrCreate(
   const branchName = `actionpin/fix/${payload.repositoryId}/${Date.now().toString(36)}`
   const filesChanged: string[] = []
   const appliedFindings: WorkflowFinding[] = []
-  const skippedRemediations: ReturnType<typeof applySupportedFixes>["skipped"] = []
+  const skippedRemediations: ReturnType<typeof applySupportedFixes>["skipped"] =
+    []
   const remediationAssumptions = new Set<string>()
-  let lowestConfidence: ReturnType<typeof applySupportedFixes>["confidence"] = null
+  let lowestConfidence: ReturnType<typeof applySupportedFixes>["confidence"] =
+    null
 
   console.info("Starting fix PR creation", {
     repositoryId: payload.repositoryId,
@@ -835,17 +841,20 @@ export async function processRemediationRun(
     }
   }
 
-  await db.insert(remediationRunFindings).values(
-    fixableFindings.map((finding) => ({
-      remediationRunId: payload.remediationRunId,
-      findingId: finding.id,
-      result: "queued",
-      metadataJson: {
-        repositoryId: finding.repositoryId,
-        ruleKey: finding.ruleKey,
-      },
-    }))
-  ).onConflictDoNothing()
+  await db
+    .insert(remediationRunFindings)
+    .values(
+      fixableFindings.map((finding) => ({
+        remediationRunId: payload.remediationRunId,
+        findingId: finding.id,
+        result: "queued",
+        metadataJson: {
+          repositoryId: finding.repositoryId,
+          ruleKey: finding.ruleKey,
+        },
+      }))
+    )
+    .onConflictDoNothing()
 
   const findingsByRepository = groupRowsBy(
     fixableFindings,
@@ -916,45 +925,123 @@ export async function processDigestWeekly(
   payload: DigestWeeklyPayload,
   dependencies: ProcessorDependencies = {}
 ) {
+  const { db } = requireDb(dependencies)
   const organizationContext = await loadOrganizationDigestContext(
-    dependencies.db,
+    db,
     payload.organizationId
   )
-  const isoWeek = getIsoWeek(new Date())
-  const aiDigest =
-    organizationContext && organizationContext.availability.enabled
-      ? await generateAndPersistArtifact({
-          db: dependencies.db,
-          organizationId: organizationContext.organizationId,
-          repositoryId: null,
-          findingId: null,
-          sourceKey: buildAiSourceKey({
-            artifactType: "weekly_digest_summary",
-            organizationId: organizationContext.organizationId,
-            isoWeek,
-          }),
-          request: {
-            artifactType: "weekly_digest_summary",
-            organizationName: organizationContext.organizationName,
-            newFindingsCount: organizationContext.topFindings.length,
-            resolvedFindingsCount: 0,
-            openFixPrCount: 0,
-            topFindings: organizationContext.topFindings,
-          },
-          aiConfig: dependencies.aiConfig,
-        })
-      : null
 
-  return {
-    organizationId: payload.organizationId,
-    sent: true,
-    sections: [
-      "posture changes",
-      "new findings",
-      "resolved findings",
-      "fix opportunities",
-    ],
+  if (!organizationContext) {
+    console.warn("Skipping weekly digest because organization is not in DB", {
+      organizationId: payload.organizationId,
+    })
+
+    return {
+      organizationId: payload.organizationId,
+      sent: false,
+      reason: "organization_not_found",
+      sections: [],
+      aiDigestMarkdown: null,
+    }
+  }
+
+  const isoWeek = getIsoWeek(new Date())
+  const aiDigest = organizationContext.availability.enabled
+    ? await generateAndPersistArtifact({
+        db,
+        organizationId: organizationContext.organizationId,
+        repositoryId: null,
+        findingId: null,
+        sourceKey: buildAiSourceKey({
+          artifactType: "weekly_digest_summary",
+          organizationId: organizationContext.organizationId,
+          isoWeek,
+        }),
+        request: {
+          artifactType: "weekly_digest_summary",
+          organizationName: organizationContext.organizationName,
+          newFindingsCount: organizationContext.newFindingsCount,
+          resolvedFindingsCount: organizationContext.resolvedFindingsCount,
+          openFixPrCount: organizationContext.openFixPrCount,
+          topFindings: organizationContext.topFindings,
+        },
+        aiConfig: dependencies.aiConfig,
+      })
+    : null
+  const digestEmail = buildWeeklyDigestEmail({
+    organizationContext,
     aiDigestMarkdown: aiDigest?.contentMarkdown ?? null,
+  })
+
+  if (digestEmail.recipients.length === 0) {
+    await db.insert(activityLogs).values({
+      organizationId: payload.organizationId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "digest.skipped_no_recipients",
+      metadataJson: {
+        message:
+          "Weekly digest was skipped because no recipients are configured.",
+        isoWeek,
+      },
+    })
+
+    return {
+      organizationId: payload.organizationId,
+      sent: false,
+      reason: "no_recipients",
+      sections: digestEmail.sections,
+      aiDigestMarkdown: aiDigest?.contentMarkdown ?? null,
+    }
+  }
+
+  try {
+    const emailSender = requireEmailSender(dependencies)
+    const delivery = await emailSender.sendDigestEmail(digestEmail)
+
+    await db.insert(activityLogs).values({
+      organizationId: payload.organizationId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "digest.sent",
+      metadataJson: {
+        message: `Weekly digest sent to ${digestEmail.recipients.length} recipient(s).`,
+        isoWeek,
+        recipientCount: digestEmail.recipients.length,
+        emailId: delivery.id,
+      },
+    })
+
+    return {
+      organizationId: payload.organizationId,
+      sent: true,
+      recipientCount: digestEmail.recipients.length,
+      emailId: delivery.id,
+      sections: digestEmail.sections,
+      aiDigestMarkdown: aiDigest?.contentMarkdown ?? null,
+    }
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown digest email error"
+
+    await db.insert(activityLogs).values({
+      organizationId: payload.organizationId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "digest.failed",
+      metadataJson: {
+        message: "Weekly digest email delivery failed.",
+        isoWeek,
+        recipientCount: digestEmail.recipients.length,
+        errorMessage,
+      },
+    })
+
+    console.error("Weekly digest email delivery failed", {
+      organizationId: payload.organizationId,
+      errorMessage,
+    })
+    throw error
   }
 }
 
@@ -1070,6 +1157,14 @@ function requireDb(dependencies: ProcessorDependencies): {
   return {
     db: dependencies.db,
   }
+}
+
+function requireEmailSender(dependencies: ProcessorDependencies): EmailSender {
+  if (!dependencies.emailSender) {
+    throw new Error("Email sender dependency is required for digest delivery")
+  }
+
+  return dependencies.emailSender
 }
 
 async function loadInstallationContext({
@@ -1975,7 +2070,9 @@ export function summarizeRemediationRunResults({
   failedCount: number
   skippedCount: number
 } {
-  const pullRequestCount = results.filter((result) => result.pullRequestUrl).length
+  const pullRequestCount = results.filter(
+    (result) => result.pullRequestUrl
+  ).length
   const failedCount = results.filter(
     (result) =>
       result.reason &&
@@ -2303,13 +2400,9 @@ function isAiAllowed(context: RepositoryContext) {
 }
 
 async function loadOrganizationDigestContext(
-  db: AppDb | undefined,
+  db: AppDb,
   organizationId: string
 ) {
-  if (!db) {
-    return null
-  }
-
   const [organization] = await db
     .select({
       organizationId: organizations.id,
@@ -2325,27 +2418,101 @@ async function loadOrganizationDigestContext(
     return null
   }
 
-  const rows = await db
-    .select({
-      title: dbFindings.title,
-      ruleKey: dbFindings.ruleKey,
-      severity: dbFindings.severity,
-      repository: repositories.fullName,
-      filePath: dbFindings.filePath,
-      summary: dbFindings.summary,
-      autofixSupported: dbFindings.autofixSupported,
-    })
-    .from(dbFindings)
-    .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
-    .where(
-      and(
-        eq(repositories.organizationId, organization.organizationId),
-        eq(dbFindings.status, "open")
+  const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const [
+    latestPolicy,
+    memberRows,
+    topFindingRows,
+    newFindingsRow,
+    resolvedFindingsRow,
+    openFixPrRow,
+  ] = await Promise.all([
+    db
+      .select({ policyJson: orgPolicies.policyJson })
+      .from(orgPolicies)
+      .where(eq(orgPolicies.organizationId, organization.organizationId))
+      .orderBy(desc(orgPolicies.updatedAt))
+      .limit(1),
+    db
+      .select({ email: users.email })
+      .from(organizationMemberships)
+      .innerJoin(users, eq(organizationMemberships.userId, users.id))
+      .where(
+        eq(organizationMemberships.organizationId, organization.organizationId)
+      ),
+    db
+      .select({
+        title: dbFindings.title,
+        ruleKey: dbFindings.ruleKey,
+        severity: dbFindings.severity,
+        repository: repositories.fullName,
+        filePath: dbFindings.filePath,
+        summary: dbFindings.summary,
+        autofixSupported: dbFindings.autofixSupported,
+      })
+      .from(dbFindings)
+      .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+      .where(
+        and(
+          eq(repositories.organizationId, organization.organizationId),
+          eq(dbFindings.status, "open")
+        )
       )
-    )
-    .limit(8)
+      .orderBy(desc(dbFindings.lastSeenAt))
+      .limit(8),
+    db
+      .select({
+        count: sql<number>`cast(count(${dbFindings.id}) as int)`,
+      })
+      .from(dbFindings)
+      .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+      .where(
+        and(
+          eq(repositories.organizationId, organization.organizationId),
+          eq(dbFindings.status, "open"),
+          sql`${dbFindings.firstSeenAt} >= ${oneWeekAgo}`
+        )
+      ),
+    db
+      .select({
+        count: sql<number>`cast(count(${dbFindings.id}) as int)`,
+      })
+      .from(dbFindings)
+      .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+      .where(
+        and(
+          eq(repositories.organizationId, organization.organizationId),
+          inArray(dbFindings.status, ["fixed", "obsolete"]),
+          sql`${dbFindings.updatedAt} >= ${oneWeekAgo}`
+        )
+      ),
+    db
+      .select({
+        count: sql<number>`cast(count(${fixPullRequests.id}) as int)`,
+      })
+      .from(fixPullRequests)
+      .innerJoin(
+        repositories,
+        eq(fixPullRequests.repositoryId, repositories.id)
+      )
+      .where(
+        and(
+          eq(repositories.organizationId, organization.organizationId),
+          eq(fixPullRequests.status, "open")
+        )
+      ),
+  ])
+  const policy = orgPolicySchema.parse(
+    latestPolicy[0]?.policyJson ?? defaultOrgPolicy
+  )
+  const policyRecipients = normalizeEmailRecipients(policy.digestRecipients)
+  const memberRecipients = normalizeEmailRecipients(
+    memberRows.map((row) => row.email)
+  )
+  const recipients =
+    policyRecipients.length > 0 ? policyRecipients : memberRecipients
 
-  const topFindings: FindingSummaryInput[] = rows.map((row) => ({
+  const topFindings: FindingSummaryInput[] = topFindingRows.map((row) => ({
     title: row.title,
     ruleKey: row.ruleKey as FindingSummaryInput["ruleKey"],
     severity: row.severity,
@@ -2357,6 +2524,10 @@ async function loadOrganizationDigestContext(
 
   return {
     ...organization,
+    recipients,
+    newFindingsCount: newFindingsRow[0]?.count ?? 0,
+    resolvedFindingsCount: resolvedFindingsRow[0]?.count ?? 0,
+    openFixPrCount: openFixPrRow[0]?.count ?? 0,
     topFindings,
     availability: evaluateAiAvailability({
       plan: organization.plan,
@@ -2365,6 +2536,121 @@ async function loadOrganizationDigestContext(
       aiPrivateRepoOptIn: true,
     }),
   }
+}
+
+type OrganizationDigestContext = NonNullable<
+  Awaited<ReturnType<typeof loadOrganizationDigestContext>>
+>
+
+type WeeklyDigestEmail = DigestEmail & {
+  sections: string[]
+}
+
+export function buildWeeklyDigestEmail({
+  aiDigestMarkdown,
+  organizationContext,
+}: {
+  aiDigestMarkdown: string | null
+  organizationContext: Pick<
+    OrganizationDigestContext,
+    | "newFindingsCount"
+    | "openFixPrCount"
+    | "organizationId"
+    | "organizationName"
+    | "recipients"
+    | "resolvedFindingsCount"
+    | "topFindings"
+  >
+}): WeeklyDigestEmail {
+  const sections = [
+    "posture changes",
+    "new findings",
+    "resolved findings",
+    "fix opportunities",
+  ]
+  const topFindingLines =
+    organizationContext.topFindings.length > 0
+      ? organizationContext.topFindings.map(
+          (finding) =>
+            `- [${finding.severity}] ${finding.repository}:${finding.filePath} - ${finding.title}`
+        )
+      : ["- No open findings currently need attention."]
+  const summaryLines = [
+    `New open findings: ${organizationContext.newFindingsCount}`,
+    `Resolved findings: ${organizationContext.resolvedFindingsCount}`,
+    `Open fix PRs: ${organizationContext.openFixPrCount}`,
+  ]
+  const text = [
+    `${organizationContext.organizationName} weekly ActionPin digest`,
+    "",
+    ...summaryLines,
+    "",
+    "Top findings",
+    ...topFindingLines,
+    ...(aiDigestMarkdown ? ["", "AI summary", aiDigestMarkdown] : []),
+  ].join("\n")
+  const htmlTopFindings =
+    organizationContext.topFindings.length > 0
+      ? `<ul>${organizationContext.topFindings
+          .map(
+            (finding) =>
+              `<li><strong>${escapeHtml(finding.severity)}</strong> ${escapeHtml(
+                finding.repository
+              )}:${escapeHtml(finding.filePath)} - ${escapeHtml(
+                finding.title
+              )}</li>`
+          )
+          .join("")}</ul>`
+      : "<p>No open findings currently need attention.</p>"
+  const html = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #20241f;">
+      <h1 style="font-size: 20px; margin: 0 0 16px;">${escapeHtml(
+        organizationContext.organizationName
+      )} weekly ActionPin digest</h1>
+      <ul>
+        <li>New open findings: ${organizationContext.newFindingsCount}</li>
+        <li>Resolved findings: ${organizationContext.resolvedFindingsCount}</li>
+        <li>Open fix PRs: ${organizationContext.openFixPrCount}</li>
+      </ul>
+      <h2 style="font-size: 16px; margin: 24px 0 8px;">Top findings</h2>
+      ${htmlTopFindings}
+      ${
+        aiDigestMarkdown
+          ? `<h2 style="font-size: 16px; margin: 24px 0 8px;">AI summary</h2><p>${escapeHtml(
+              aiDigestMarkdown
+            ).replaceAll("\n", "<br />")}</p>`
+          : ""
+      }
+    </div>
+  `
+
+  return {
+    html,
+    organizationId: organizationContext.organizationId,
+    recipients: organizationContext.recipients,
+    sections,
+    subject: `ActionPin weekly digest for ${organizationContext.organizationName}`,
+    text,
+  }
+}
+
+function normalizeEmailRecipients(recipients: string[]) {
+  return Array.from(
+    new Set(
+      recipients
+        .map((recipient) => recipient.trim().toLowerCase())
+        .filter((recipient) => recipient.length > 0)
+    )
+  )
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
 }
 
 function getIsoWeek(date: Date) {

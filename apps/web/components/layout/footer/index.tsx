@@ -77,12 +77,12 @@ const footerSections: FooterSection[] = [
         href: "mailto:support@actionpin.dev",
       },
       {
-        title: "Sign in",
-        href: "/sign-in",
+        title: "Install GitHub App",
+        href: "/install",
       },
       {
-        title: "Connect your GitHub account",
-        href: "/connect",
+        title: "Sign in",
+        href: "/sign-in",
       },
     ],
   },
@@ -101,9 +101,9 @@ const Footer = () => {
                 </Link>
                 <div className="max-w-md space-y-4">
                   <p className="text-base text-muted-foreground">
-                    GitHub Actions security scanning and workflow hardening for
-                    small engineering teams. action pin helps you review risky
-                    workflow changes, tighten permissions, and ship safer CI/CD.
+                    Install the GitHub App to create your action pin workspace,
+                    scan risky workflow changes, tighten permissions, and ship
+                    safer CI/CD.
                   </p>
                   <div className="flex gap-6">
                     <Link href="mailto:sales@actionpin.dev" className="text-muted-foreground hover:text-foreground duration-200">
@@ -118,8 +118,8 @@ const Footer = () => {
                       <span className="sr-only">Read the guides</span>
                       <BookOpen className="w-5 h-5" />
                     </Link>
-                    <Link href="/sign-in" className="text-muted-foreground hover:text-foreground duration-200">
-                      <span className="sr-only">Sign in</span>
+                    <Link href="/install" className="text-muted-foreground hover:text-foreground duration-200">
+                      <span className="sr-only">Install GitHub App</span>
                       <ShieldCheck className="w-5 h-5" />
                     </Link>
                   </div>

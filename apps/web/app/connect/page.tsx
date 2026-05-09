@@ -4,7 +4,7 @@ import { Button } from "@workspace/ui/components/button"
 
 import { AppBrand } from "../components/app-brand"
 import { ProviderLogo } from "../components/provider-logo"
-import { encodeGitHubInstallState } from "../lib/github-install-state"
+import { buildGitHubInstallUrl } from "../lib/github-install-url"
 import { requirePageSession } from "../lib/server-session"
 import { buildNoIndexMetadata } from "../site-metadata"
 
@@ -14,33 +14,9 @@ export const metadata = buildNoIndexMetadata({
     "Install the action pin GitHub App to scan workflows, open reviewable fix PRs, and enforce GitHub Actions guardrails.",
 })
 
-function getAppOrigin() {
-  return (
-    process.env.BETTER_AUTH_URL ??
-    process.env.APP_URL ??
-    "http://localhost:3000"
-  )
-}
-
-function buildGitHubInstallUrl(userId: string) {
-  const appSlug = process.env.GITHUB_APP_SLUG ?? "actionpin"
-  const installUrl = new URL(
-    `https://github.com/apps/${appSlug}/installations/new`
-  )
-
-  installUrl.searchParams.set(
-    "state",
-    encodeGitHubInstallState({
-      returnOrigin: getAppOrigin(),
-      userId,
-    })
-  )
-  return installUrl.toString()
-}
-
 export default async function ConnectPage() {
   const session = await requirePageSession("/connect")
-  const installUrl = buildGitHubInstallUrl(session.user.id)
+  const installUrl = buildGitHubInstallUrl({ userId: session.user.id })
 
   return (
     <main className="min-h-svh bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">

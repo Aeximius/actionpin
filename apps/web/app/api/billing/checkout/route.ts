@@ -4,6 +4,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 
 import {
+  BillingAuthorizationError,
   createBillingCheckoutUrl,
   hasCurrentOrganization,
 } from "../../../lib/data-access"
@@ -76,6 +77,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.redirect(checkoutUrl, 303)
   } catch (error) {
+    if (error instanceof BillingAuthorizationError) {
+      return NextResponse.json({ error: error.message }, { status: 403 })
+    }
+
     console.error("Stripe checkout session could not be created", {
       error: error instanceof Error ? error.message : "Unknown error",
       interval,
