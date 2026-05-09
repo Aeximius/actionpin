@@ -2,6 +2,9 @@ import { createHash } from "node:crypto"
 import { parse } from "yaml"
 
 import {
+  type ApplySupportedFixesResult,
+  type AssistedRemediation,
+  type FixConfidence,
   type RuleDefinition,
   type RuleKey,
   type WorkflowFinding,
@@ -26,12 +29,6 @@ export interface ApplySupportedFixesInput {
   resolvedActionShas: Record<string, string>
 }
 
-export interface ApplySupportedFixesResult {
-  changed: boolean
-  content: string
-  appliedFindingFingerprints: string[]
-}
-
 interface ActionUse {
   value: string
   owner: string
@@ -53,6 +50,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find uses: owner/repo@ref where owner is not GitHub-maintained and ref is not a 40-character SHA.",
     autofixSupported: true,
+    fixMode: "deterministic",
     recommendedFix:
       "Resolve the current action ref to a full commit SHA and replace the mutable ref.",
     references: [
@@ -69,6 +67,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find workflow or job permissions set to write-all or broad write scopes.",
     autofixSupported: true,
+    fixMode: "deterministic",
     recommendedFix: "Use least-privilege permissions such as contents: read.",
     references: [
       "https://docs.github.com/en/actions/security-guides/automatic-token-authentication",
@@ -85,6 +84,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find pull_request_target with checkout of PR head, write permissions, secrets, or PR-controlled run commands.",
     autofixSupported: false,
+    fixMode: "assisted",
     recommendedFix:
       "Move untrusted code execution to pull_request or split privileged labeling/commenting into a separate safe workflow.",
     references: [
@@ -102,6 +102,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find common static cloud credential secret names and cloud auth action patterns.",
     autofixSupported: false,
+    fixMode: "assisted",
     recommendedFix:
       "Migrate cloud authentication to GitHub OIDC with short-lived provider-issued credentials.",
     references: [
@@ -119,6 +120,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find run commands containing github.event pull request fields, ref names, or inputs interpolation.",
     autofixSupported: false,
+    fixMode: "assisted",
     recommendedFix:
       "Pass untrusted values through environment variables and quote them defensively, or avoid shell execution.",
     references: [
@@ -136,6 +138,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find third-party uses in jobs with deployment/publish naming, write permissions, or secrets.",
     autofixSupported: false,
+    fixMode: "manual",
     recommendedFix:
       "Pin and review the action, isolate it from privileged credentials, or replace it with first-party commands.",
     references: [
@@ -151,6 +154,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
       "Explicit permissions make token scope reviewable and prevent defaults from drifting broader than expected.",
     detectionLogic: "Find workflows without a workflow-level permissions key.",
     autofixSupported: true,
+    fixMode: "deterministic",
     recommendedFix: "Add a workflow-level read-only permissions block.",
     references: [
       "https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#permissions",
@@ -167,6 +171,7 @@ export const ruleDefinitions: Record<RuleKey, RuleDefinition> = {
     detectionLogic:
       "Find secrets interpolation in pull_request_target or similarly privileged external event workflows.",
     autofixSupported: false,
+    fixMode: "assisted",
     recommendedFix:
       "Remove secrets from untrusted jobs, split workflows by trust boundary, or require protected environment approvals.",
     references: [
@@ -313,6 +318,10 @@ export function applySupportedFixes(
 ): ApplySupportedFixesResult {
   let content = input.content
   const appliedFindingFingerprints: string[] = []
+  const applied: ApplySupportedFixesResult["applied"] = []
+  const skipped: ApplySupportedFixesResult["skipped"] = []
+  const assumptions: string[] = []
+  const changedFiles = new Set<string>()
 
   const missingPermissionsFinding = input.findings.find(
     (finding) => finding.ruleKey === "missing-explicit-permissions"
@@ -320,17 +329,64 @@ export function applySupportedFixes(
   if (missingPermissionsFinding && !/^permissions\s*:/mu.test(content)) {
     content = insertReadOnlyPermissions(content)
     appliedFindingFingerprints.push(missingPermissionsFinding.fingerprint)
+    applied.push(
+      buildAppliedRemediation({
+        finding: missingPermissionsFinding,
+        assumption:
+          "Added workflow-level read-only token permissions because no explicit permissions block existed.",
+      })
+    )
+    assumptions.push(
+      "Missing workflow permissions were set to contents: read to avoid broad default token scope."
+    )
+    changedFiles.add(missingPermissionsFinding.filePath)
   }
 
-  const overbroadFinding = input.findings.find(
+  for (const overbroadFinding of input.findings.filter(
     (finding) => finding.ruleKey === "overbroad-permissions"
-  )
-  if (overbroadFinding && /^\s*permissions\s*:\s*write-all\s*$/mu.test(content)) {
-    content = content.replace(
-      /^permissions\s*:\s*write-all\s*$/mu,
-      "permissions:\n  contents: read"
-    )
+  )) {
+    const nextContent = replaceWriteAllPermissions(content)
+
+    if (nextContent === content) {
+      skipped.push({
+        fingerprint: overbroadFinding.fingerprint,
+        ruleKey: overbroadFinding.ruleKey,
+        filePath: overbroadFinding.filePath,
+        reason: "ambiguous_permissions",
+      })
+      continue
+    }
+
+    content = nextContent
     appliedFindingFingerprints.push(overbroadFinding.fingerprint)
+    applied.push(
+      buildAppliedRemediation({
+        finding: overbroadFinding,
+        assumption:
+          "Replaced write-all token permissions with contents: read for a least-privilege baseline.",
+      })
+    )
+    assumptions.push(
+      "write-all token permissions were reduced to contents: read; workflows that publish or deploy may need explicit additional scopes."
+    )
+    changedFiles.add(overbroadFinding.filePath)
+  }
+
+  const actionFindings = input.findings.filter(
+    (finding) => finding.ruleKey === "unpinned-third-party-action"
+  )
+  const resolvedActionRefs = new Set(Object.keys(input.resolvedActionShas))
+
+  for (const actionFinding of actionFindings) {
+    const actionRef = actionFinding.semanticLocation.replace(/^uses:/u, "")
+    if (!resolvedActionRefs.has(actionRef)) {
+      skipped.push({
+        fingerprint: actionFinding.fingerprint,
+        ruleKey: actionFinding.ruleKey,
+        filePath: actionFinding.filePath,
+        reason: "unresolved_action_ref",
+      })
+    }
   }
 
   for (const [actionRef, sha] of Object.entries(input.resolvedActionShas)) {
@@ -350,24 +406,164 @@ export function applySupportedFixes(
           candidate.semanticLocation === `uses:${actionRef}`
       )) {
         appliedFindingFingerprints.push(finding.fingerprint)
+        applied.push(
+          buildAppliedRemediation({
+            finding,
+            assumption: `Pinned ${actionRef} after GitHub resolved it to ${sha}.`,
+          })
+        )
+        assumptions.push(
+          "Mutable third-party action refs were pinned only when GitHub resolved the current ref to a full commit SHA."
+        )
+        changedFiles.add(finding.filePath)
       }
     }
+  }
+
+  const unsupportedFindings = input.findings.filter(
+    (finding) =>
+      finding.fixMode !== "deterministic" ||
+      (finding.fixMode === "deterministic" && !finding.autofixSupported)
+  )
+
+  for (const finding of unsupportedFindings) {
+    skipped.push({
+      fingerprint: finding.fingerprint,
+      ruleKey: finding.ruleKey,
+      filePath: finding.filePath,
+      reason: "unsupported_fix_mode",
+    })
   }
 
   return {
     changed: content !== input.content,
     content,
     appliedFindingFingerprints,
+    applied,
+    skipped: dedupeSkippedRemediations(skipped, appliedFindingFingerprints),
+    assumptions: [...new Set(assumptions)],
+    confidence: applied.length > 0 ? getLowestConfidence(applied) : null,
+    filesChanged: [...changedFiles],
+  }
+}
+
+export function buildAssistedRemediation({
+  finding,
+  repositoryFullName,
+}: {
+  finding: WorkflowFinding
+  repositoryFullName: string
+}): AssistedRemediation {
+  if (finding.ruleKey === "risky-pull-request-target") {
+    return {
+      fixMode: "assisted",
+      confidence: "medium",
+      riskSummary:
+        "This workflow runs in a privileged pull_request_target context while checking out or executing pull request controlled code.",
+      targetArchitecture:
+        "split untrusted pull request code execution into a pull_request workflow and keep privileged labeling, commenting, or approval actions in a separate pull_request_target workflow.",
+      steps: [
+        `Review ${finding.filePath} in ${repositoryFullName} and identify steps that execute pull request code.`,
+        "Move checkout and test/build commands that use pull request head refs into a pull_request workflow.",
+        "Keep only trusted metadata operations in pull_request_target and remove write tokens or secrets from untrusted jobs.",
+      ],
+      validationSteps: [
+        "Open a pull request from a fork and confirm untrusted code runs without repository write tokens or secrets.",
+        "Confirm the privileged workflow no longer checks out the pull request head commit.",
+      ],
+      pullRequestTemplate:
+        "Split privileged pull_request_target behavior from untrusted pull request code execution.",
+    }
+  }
+
+  if (finding.ruleKey === "long-lived-cloud-credentials") {
+    return {
+      fixMode: "assisted",
+      confidence: "medium",
+      riskSummary:
+        "This workflow appears to use long-lived cloud credentials where short-lived OIDC credentials are safer.",
+      targetArchitecture:
+        "For AWS, replace static access keys with GitHub OIDC and an IAM role scoped to this repository and workflow.",
+      steps: [
+        "Create an AWS IAM OIDC provider for GitHub Actions if one does not already exist.",
+        `Create an IAM role scoped to ${repositoryFullName} and the intended branch or environment.`,
+        "Replace static AWS access key secrets with aws-actions/configure-aws-credentials using role-to-assume.",
+      ],
+      validationSteps: [
+        "Run the workflow on the intended branch and confirm AWS calls succeed with the assumed role.",
+        "Remove unused static cloud credential secrets after the OIDC workflow succeeds.",
+      ],
+      pullRequestTemplate:
+        "Migrate AWS authentication from long-lived secrets to GitHub OIDC.",
+    }
+  }
+
+  if (finding.ruleKey === "unsafe-shell-interpolation") {
+    return {
+      fixMode: "assisted",
+      confidence: "medium",
+      riskSummary:
+        "This workflow interpolates user-controlled GitHub context directly into shell commands.",
+      targetArchitecture:
+        "Pass untrusted values through environment variables and quote them inside shell commands.",
+      steps: [
+        `Review the run step in ${finding.filePath} and identify user-controlled expressions.`,
+        "Move expressions such as pull request title, body, ref names, or inputs into env values.",
+        "Quote shell variable usage and avoid eval-like command construction.",
+      ],
+      validationSteps: [
+        "Run the workflow with branch names or input values containing shell metacharacters.",
+        "Confirm the value is treated as data and not executed as a command.",
+      ],
+      pullRequestTemplate:
+        "Move user-controlled GitHub context out of direct shell interpolation.",
+    }
+  }
+
+  if (finding.ruleKey === "privileged-secret-exposure") {
+    return {
+      fixMode: "assisted",
+      confidence: "medium",
+      riskSummary:
+        "This workflow may expose secrets to code or events influenced by external contributors.",
+      targetArchitecture:
+        "Separate untrusted pull request work from jobs that require secrets, or protect secret access behind approved environments.",
+      steps: [
+        `Review secret usage in ${finding.filePath}.`,
+        "Move secret-dependent steps to trusted events such as push to protected branches or protected environments.",
+        "Ensure forked pull requests cannot cause secret-bearing commands to run.",
+      ],
+      validationSteps: [
+        "Open a forked pull request and confirm secret-dependent jobs do not run automatically.",
+        "Confirm secret-dependent deployment paths require trusted branch or environment approval.",
+      ],
+      pullRequestTemplate:
+        "Separate secret-bearing workflow steps from untrusted pull request execution.",
+    }
+  }
+
+  return {
+    fixMode: "assisted",
+    confidence: "low",
+    riskSummary: finding.summary,
+    targetArchitecture: finding.recommendedFix,
+    steps: [finding.recommendedFix],
+    validationSteps: ["Re-run ActionPin and the affected workflow after changes."],
+    pullRequestTemplate: null,
   }
 }
 
 export function createFixPullRequestBody({
   findings,
   filesChanged,
+  confidence,
+  skipped,
   assumptions,
 }: {
   findings: WorkflowFinding[]
   filesChanged: string[]
+  confidence?: FixConfidence | null
+  skipped?: ApplySupportedFixesResult["skipped"]
   assumptions: string[]
 }): string {
   const addressed = findings
@@ -377,13 +573,25 @@ export function createFixPullRequestBody({
   const assumptionLines = assumptions.length > 0
     ? assumptions.map((assumption) => `- ${assumption}`).join("\n")
     : "- No semantic deployment assumptions were made."
+  const skippedLines = skipped && skipped.length > 0
+    ? skipped
+        .map(
+          (skippedFinding) =>
+            `- ${skippedFinding.ruleKey} in \`${skippedFinding.filePath}\` (${skippedFinding.reason})`
+        )
+        .join("\n")
+    : "- No requested supported findings were skipped."
 
   return [
     "## Summary",
     "ActionPin generated a deterministic hardening patch for supported GitHub Actions findings.",
+    confidence ? `Confidence: ${confidence}` : "Confidence: high",
     "",
     "## Findings Addressed",
     addressed,
+    "",
+    "## Findings Skipped",
+    skippedLines,
     "",
     "## Why This Matters",
     "These changes reduce mutable supply-chain and token-permission risk while keeping the workflow behavior reviewable.",
@@ -432,9 +640,73 @@ function createFinding({
     lineEnd: lineStart,
     offendingSnippet: snippet,
     autofixSupported: definition.autofixSupported,
+    fixMode: definition.fixMode,
     recommendedFix: definition.recommendedFix,
     semanticLocation,
   }
+}
+
+function buildAppliedRemediation({
+  finding,
+  assumption,
+}: {
+  finding: WorkflowFinding
+  assumption: string
+}): ApplySupportedFixesResult["applied"][number] {
+  return {
+    fingerprint: finding.fingerprint,
+    ruleKey: finding.ruleKey,
+    filePath: finding.filePath,
+    fixMode: "deterministic",
+    confidence: "high",
+    assumption,
+  }
+}
+
+function replaceWriteAllPermissions(content: string): string {
+  return content
+    .replace(
+      /^permissions\s*:\s*write-all\s*$/gmu,
+      "permissions:\n  contents: read"
+    )
+    .replace(
+      /^(\s+)permissions\s*:\s*write-all\s*$/gmu,
+      "$1permissions:\n$1  contents: read"
+    )
+}
+
+function dedupeSkippedRemediations(
+  skipped: ApplySupportedFixesResult["skipped"],
+  appliedFindingFingerprints: string[]
+): ApplySupportedFixesResult["skipped"] {
+  const appliedFingerprintSet = new Set(appliedFindingFingerprints)
+  const uniqueSkipped = new Map<string, ApplySupportedFixesResult["skipped"][number]>()
+
+  for (const skippedRemediation of skipped) {
+    if (!appliedFingerprintSet.has(skippedRemediation.fingerprint)) {
+      uniqueSkipped.set(skippedRemediation.fingerprint, skippedRemediation)
+    }
+  }
+
+  return [...uniqueSkipped.values()]
+}
+
+function getLowestConfidence(
+  applied: ApplySupportedFixesResult["applied"]
+): FixConfidence {
+  const confidenceRank: Record<FixConfidence, number> = {
+    high: 3,
+    medium: 2,
+    low: 1,
+  }
+
+  return applied.reduce<FixConfidence>(
+    (lowestConfidence, remediation) =>
+      confidenceRank[remediation.confidence] < confidenceRank[lowestConfidence]
+        ? remediation.confidence
+        : lowestConfidence,
+    "high"
+  )
 }
 
 function findActionUses(lines: string[]): ActionUse[] {

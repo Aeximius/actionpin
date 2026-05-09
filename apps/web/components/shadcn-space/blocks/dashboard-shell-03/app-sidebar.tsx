@@ -2,7 +2,7 @@
 
 import type { LucideIcon } from "lucide-react"
 import type * as React from "react"
-import type { BillingPlan } from "@workspace/types"
+import type { BillingPlan, BillingStatus } from "@workspace/types"
 
 import { AppBrand } from "@/app/components/app-brand"
 import CTA from "@/components/shadcn-space/blocks/cta-01/cta"
@@ -29,7 +29,7 @@ export type ShellNavItem = {
 
 type DashboardShellProps = {
   activeItem: ShellNavItem
-  billingStatus: string
+  billingStatus: BillingStatus
   children: React.ReactNode
   items: ShellNavItem[]
   onSignOut: () => Promise<void>

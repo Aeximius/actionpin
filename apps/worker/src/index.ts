@@ -12,6 +12,7 @@ import {
   prScanPayloadSchema,
   queueNames,
   queueJobId,
+  remediationRunPayloadSchema,
   repoScanJobId,
   repoScanPayloadSchema,
   type RepoScanPayload,
@@ -23,6 +24,7 @@ import {
   processFixPrCreate,
   processInstallationSync,
   processPrScan,
+  processRemediationRun,
   processRepoScan,
 } from "./processors.js"
 
@@ -193,6 +195,15 @@ const workers = [
     async (job) =>
       processFixPrCreate(fixPrCreatePayloadSchema.parse(job.data), dependencies),
     createWorkerOptions(2)
+  ),
+  new Worker(
+    queueNames.remediationRun,
+    async (job) =>
+      processRemediationRun(
+        remediationRunPayloadSchema.parse(job.data),
+        dependencies
+      ),
+    createWorkerOptions(1)
   ),
   new Worker(
     queueNames.digestWeekly,

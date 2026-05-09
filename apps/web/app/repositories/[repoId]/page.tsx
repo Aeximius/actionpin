@@ -8,6 +8,7 @@ import { AppShell } from "../../components/app-shell"
 import { MetricTile, PageHeader } from "../../components/ui-blocks"
 import {
   getRepositoryDetailData,
+  queueRepositorySafeHardening,
   queueManualRepositoryScan,
 } from "../../lib/data-access"
 import { requireWorkspaceSession } from "../../lib/server-session"
@@ -49,20 +50,40 @@ export default async function RepositoryDetailPage({
     revalidatePath(`/repositories/${repoId}`)
   }
 
+  async function runSafeHardeningAction() {
+    "use server"
+
+    const actionSession = await requireWorkspaceSession("/repositories")
+    await queueRepositorySafeHardening({
+      userEmail: actionSession.user.email,
+      repositoryId: repoId,
+    })
+    revalidatePath(`/repositories/${repoId}`)
+  }
+
   return (
     <AppShell>
       <PageHeader
         title={repo.fullName}
         description="Workflow scan status, grouped findings, eligible auto-fixes, and recent scan history."
         action={
-          <form action={runScanAction}>
-            <Button
-              type="submit"
-              className="bg-primary text-primary-foreground hover:bg-primary/80"
-            >
-              <Play className="size-4" /> Run scan
-            </Button>
-          </form>
+          <div className="flex flex-wrap gap-2">
+            <form action={runSafeHardeningAction}>
+              <Button type="submit" size="app" variant="outline">
+                <GitPullRequestArrow className="size-4" />
+                Fix safe findings
+              </Button>
+            </form>
+            <form action={runScanAction}>
+              <Button
+                type="submit"
+                size="app"
+                className="bg-primary text-primary-foreground hover:bg-primary/80"
+              >
+                <Play className="size-4" /> Run scan
+              </Button>
+            </form>
+          </div>
         }
       />
       <section className="mt-5 grid gap-4 md:grid-cols-4">

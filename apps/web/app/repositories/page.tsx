@@ -38,6 +38,7 @@ export default async function RepositoriesPage() {
           <form action={runScanAction}>
             <Button
               type="submit"
+              size="app"
               className="bg-primary text-primary-foreground hover:bg-primary/80"
             >
               <Play className="size-4" /> Run scan

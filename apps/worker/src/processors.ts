@@ -4,6 +4,7 @@ import {
   type FixPrCreatePayload,
   type InstallationSyncPayload,
   type PrScanPayload,
+  type RemediationRunPayload,
   type RepoScanPayload,
 } from "@workspace/queue"
 import {
@@ -30,6 +31,8 @@ import {
   not,
   organizations,
   orgPolicies,
+  remediationRunFindings,
+  remediationRuns,
   repoPolicyOverrides,
   repositories,
   scans,
@@ -50,6 +53,7 @@ import {
 import {
   type BillingPlan,
   type BillingStatus,
+  type FixMode,
   defaultOrgPolicy,
   hasPaidPlanAccess,
   isFeatureEnabledForPlan,
@@ -611,6 +615,9 @@ export async function processFixPrCreate(
   const branchName = `actionpin/fix/${payload.repositoryId}/${Date.now().toString(36)}`
   const filesChanged: string[] = []
   const appliedFindings: WorkflowFinding[] = []
+  const skippedRemediations: ReturnType<typeof applySupportedFixes>["skipped"] = []
+  const remediationAssumptions = new Set<string>()
+  let lowestConfidence: ReturnType<typeof applySupportedFixes>["confidence"] = null
 
   console.info("Starting fix PR creation", {
     repositoryId: payload.repositoryId,
@@ -675,6 +682,7 @@ export async function processFixPrCreate(
     })
 
     if (!patch.changed) {
+      skippedRemediations.push(...patch.skipped)
       continue
     }
 
@@ -689,6 +697,11 @@ export async function processFixPrCreate(
     })
 
     filesChanged.push(path)
+    skippedRemediations.push(...patch.skipped)
+    for (const assumption of patch.assumptions) {
+      remediationAssumptions.add(assumption)
+    }
+    lowestConfidence = mergeConfidence(lowestConfidence, patch.confidence)
     appliedFindings.push(
       ...currentFindings.filter((finding) =>
         patch.appliedFindingFingerprints.includes(finding.fingerprint)
@@ -703,9 +716,9 @@ export async function processFixPrCreate(
   const body = createFixPullRequestBody({
     findings: appliedFindings,
     filesChanged,
-    assumptions: [
-      "Mutable third-party action refs were pinned only when GitHub could resolve the current ref to a commit SHA.",
-    ],
+    confidence: lowestConfidence,
+    skipped: skippedRemediations,
+    assumptions: [...remediationAssumptions],
   })
   const { data: pullRequest } = await installationOctokit.rest.pulls.create({
     owner: repositoryContext.ownerLogin,
@@ -780,6 +793,123 @@ export async function processFixPrCreate(
     pullRequestUrl: pullRequest.html_url,
     body,
   }
+}
+
+export async function processRemediationRun(
+  payload: RemediationRunPayload,
+  dependencies: ProcessorDependencies = {}
+) {
+  const { db } = requireDb(dependencies)
+  await db
+    .update(remediationRuns)
+    .set({
+      status: "running",
+      startedAt: new Date(),
+      updatedAt: sql`now()`,
+    })
+    .where(eq(remediationRuns.id, payload.remediationRunId))
+
+  const fixableFindings = await loadRemediationRunFindings({
+    db,
+    payload,
+  })
+
+  if (fixableFindings.length === 0) {
+    await completeRemediationRun({
+      db,
+      payload,
+      status: "skipped",
+      summary: {
+        message: "No deterministic findings were available for remediation.",
+        repositoryCount: 0,
+        findingCount: 0,
+        pullRequestCount: 0,
+      },
+    })
+
+    return {
+      status: "skipped" as const,
+      repositoryCount: 0,
+      findingCount: 0,
+      pullRequestCount: 0,
+    }
+  }
+
+  await db.insert(remediationRunFindings).values(
+    fixableFindings.map((finding) => ({
+      remediationRunId: payload.remediationRunId,
+      findingId: finding.id,
+      result: "queued",
+      metadataJson: {
+        repositoryId: finding.repositoryId,
+        ruleKey: finding.ruleKey,
+      },
+    }))
+  ).onConflictDoNothing()
+
+  const findingsByRepository = groupRowsBy(
+    fixableFindings,
+    (finding) => finding.repositoryId
+  )
+  const results = []
+
+  for (const [repositoryId, repositoryFindings] of findingsByRepository) {
+    const firstFinding = repositoryFindings[0]
+
+    if (!firstFinding) {
+      continue
+    }
+
+    try {
+      const result = await processFixPrCreate(
+        {
+          repositoryId,
+          installationId: firstFinding.installationId,
+          findingIds: repositoryFindings.map((finding) => finding.id),
+          requestedByUserId: payload.requestedByUserId,
+          remediationRunId: payload.remediationRunId,
+        },
+        dependencies
+      )
+      results.push(result)
+      await markRemediationRunFindings({
+        db,
+        remediationRunId: payload.remediationRunId,
+        findingIds: repositoryFindings.map((finding) => finding.id),
+        result: result.created === false ? "skipped" : "applied",
+        metadataJson: result,
+      })
+    } catch (error) {
+      results.push({
+        created: false,
+        reason: error instanceof Error ? error.message : "unknown_error",
+      })
+      await markRemediationRunFindings({
+        db,
+        remediationRunId: payload.remediationRunId,
+        findingIds: repositoryFindings.map((finding) => finding.id),
+        result: "failed",
+        metadataJson: {
+          error: error instanceof Error ? error.message : "Unknown error",
+        },
+      })
+    }
+  }
+
+  const summary = summarizeRemediationRunResults({
+    repositoryCount: findingsByRepository.size,
+    findingCount: fixableFindings.length,
+    results,
+  })
+
+  await completeRemediationRun({
+    db,
+    payload,
+    status: summary.status,
+    summary,
+  })
+
+  return summary
 }
 
 export async function processDigestWeekly(
@@ -927,6 +1057,18 @@ function requireDbAndGitHubConfig(dependencies: ProcessorDependencies): {
   return {
     db: dependencies.db,
     githubAppConfig: dependencies.githubAppConfig,
+  }
+}
+
+function requireDb(dependencies: ProcessorDependencies): {
+  db: AppDb
+} {
+  if (!dependencies.db) {
+    throw new Error("Database dependency is required for processing")
+  }
+
+  return {
+    db: dependencies.db,
   }
 }
 
@@ -1508,10 +1650,20 @@ async function createPullRequestCheckRun({
   findings: WorkflowFinding[]
   blockingFindingCount: number
 }) {
+  const fixableFindingCount = findings.filter(
+    (finding) => finding.autofixSupported
+  ).length
+  const assistedFindingCount = findings.filter(
+    (finding) => !finding.autofixSupported && finding.fixMode === "assisted"
+  ).length
+  const warningFindingCount = findings.length - blockingFindingCount
   const summary =
     findings.length === 0
       ? "ActionPin found no policy-enabled GitHub Actions findings in changed workflow files."
-      : `ActionPin found ${findings.length} policy-enabled finding(s), including ${blockingFindingCount} blocking finding(s).`
+      : [
+          `ActionPin found ${findings.length} policy-enabled finding(s).`,
+          `${blockingFindingCount} blocking, ${warningFindingCount} warning/advisory, ${fixableFindingCount} auto-fix ready, ${assistedFindingCount} guided fix.`,
+        ].join(" ")
 
   await installationOctokit.rest.checks.create({
     owner: repository.ownerLogin,
@@ -1685,9 +1837,175 @@ async function loadFixableFindings({
     ...row,
     ruleKey: row.ruleKey as WorkflowFinding["ruleKey"],
     offendingSnippet: null,
+    fixMode: "deterministic" as FixMode,
     recommendedFix: "",
     semanticLocation: "",
   }))
+}
+
+async function loadRemediationRunFindings({
+  db,
+  payload,
+}: {
+  db: AppDb
+  payload: RemediationRunPayload
+}) {
+  const filters = [
+    eq(repositories.organizationId, payload.organizationId),
+    eq(repositories.scanEnabled, true),
+    eq(dbFindings.status, "open"),
+    eq(dbFindings.autofixSupported, true),
+  ]
+
+  if (payload.scope === "repository") {
+    filters.push(eq(dbFindings.repositoryId, payload.repositoryId))
+  }
+
+  return db
+    .select({
+      id: dbFindings.id,
+      repositoryId: dbFindings.repositoryId,
+      installationId: repositories.installationId,
+      ruleKey: dbFindings.ruleKey,
+    })
+    .from(dbFindings)
+    .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+    .where(and(...filters))
+    .orderBy(dbFindings.repositoryId, dbFindings.filePath, dbFindings.ruleKey)
+}
+
+async function completeRemediationRun({
+  db,
+  payload,
+  status,
+  summary,
+}: {
+  db: AppDb
+  payload: RemediationRunPayload
+  status: "succeeded" | "partial" | "failed" | "skipped" | "blocked"
+  summary: Record<string, unknown>
+}) {
+  await db
+    .update(remediationRuns)
+    .set({
+      status,
+      summaryJson: summary,
+      completedAt: new Date(),
+      updatedAt: sql`now()`,
+    })
+    .where(eq(remediationRuns.id, payload.remediationRunId))
+
+  await db.insert(activityLogs).values({
+    organizationId: payload.organizationId,
+    repositoryId: payload.scope === "repository" ? payload.repositoryId : null,
+    actorType: "user",
+    actorId: payload.requestedByUserId,
+    eventType: `remediation_run.${status}`,
+    metadataJson: {
+      message: `Safe hardening run ${status}.`,
+      remediationRunId: payload.remediationRunId,
+      ...summary,
+    },
+  })
+}
+
+async function markRemediationRunFindings({
+  db,
+  remediationRunId,
+  findingIds,
+  result,
+  metadataJson,
+}: {
+  db: AppDb
+  remediationRunId: string
+  findingIds: string[]
+  result: "applied" | "failed" | "skipped"
+  metadataJson: unknown
+}) {
+  if (findingIds.length === 0) {
+    return
+  }
+
+  await db
+    .update(remediationRunFindings)
+    .set({
+      result,
+      metadataJson,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(remediationRunFindings.remediationRunId, remediationRunId),
+        inArray(remediationRunFindings.findingId, findingIds)
+      )
+    )
+}
+
+function groupRowsBy<TValue, TKey>(
+  rows: TValue[],
+  readKey: (row: TValue) => TKey
+): Map<TKey, TValue[]> {
+  const groupedRows = new Map<TKey, TValue[]>()
+
+  for (const row of rows) {
+    const key = readKey(row)
+    groupedRows.set(key, [...(groupedRows.get(key) ?? []), row])
+  }
+
+  return groupedRows
+}
+
+export function summarizeRemediationRunResults({
+  repositoryCount,
+  findingCount,
+  results,
+}: {
+  repositoryCount: number
+  findingCount: number
+  results: Array<{
+    created?: boolean
+    pullRequestUrl?: string | null
+    reason?: string
+  }>
+}): {
+  status: "succeeded" | "partial" | "failed" | "skipped"
+  repositoryCount: number
+  findingCount: number
+  pullRequestCount: number
+  failedCount: number
+  skippedCount: number
+} {
+  const pullRequestCount = results.filter((result) => result.pullRequestUrl).length
+  const failedCount = results.filter(
+    (result) =>
+      result.reason &&
+      result.reason !== "plan_limit" &&
+      result.reason !== "no_changes"
+  ).length
+  const skippedCount = results.filter(
+    (result) =>
+      result.created === false &&
+      (result.reason === "plan_limit" || result.reason === "no_changes")
+  ).length
+  const status =
+    pullRequestCount === 0 && failedCount === 0
+      ? "skipped"
+      : pullRequestCount === 0
+        ? "failed"
+        : failedCount > 0 ||
+            skippedCount > 0 ||
+            pullRequestCount < repositoryCount
+          ? "partial"
+          : "succeeded"
+
+  return {
+    status,
+    repositoryCount,
+    findingCount,
+    pullRequestCount,
+    failedCount,
+    skippedCount,
+  }
 }
 
 function groupFindingsByPath(findings: WorkflowFinding[]) {
@@ -1751,6 +2069,29 @@ function isGitHubStatus(error: unknown, status: number) {
   )
 }
 
+function mergeConfidence(
+  currentConfidence: "high" | "medium" | "low" | null,
+  nextConfidence: "high" | "medium" | "low" | null
+) {
+  if (!currentConfidence) {
+    return nextConfidence
+  }
+
+  if (!nextConfidence) {
+    return currentConfidence
+  }
+
+  const confidenceRank = {
+    high: 3,
+    medium: 2,
+    low: 1,
+  } as const
+
+  return confidenceRank[nextConfidence] < confidenceRank[currentConfidence]
+    ? nextConfidence
+    : currentConfidence
+}
+
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
     value
@@ -1791,7 +2132,10 @@ async function buildAiJobsForFindings({
         repositoryContext,
         finding,
         findingId,
-        artifactType: "remediation_plan",
+        artifactType:
+          finding.fixMode === "assisted"
+            ? "assisted_remediation"
+            : "remediation_plan",
       }),
     ]
   })
@@ -1806,7 +2150,10 @@ function buildFindingAiPayload({
   repositoryContext: RepositoryContext
   finding: WorkflowFinding
   findingId: string
-  artifactType: "finding_explainer" | "remediation_plan"
+  artifactType:
+    | "finding_explainer"
+    | "remediation_plan"
+    | "assisted_remediation"
 }): AiGeneratePayload {
   return {
     organizationId: repositoryContext.organizationId,

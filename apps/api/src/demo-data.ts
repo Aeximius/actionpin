@@ -78,6 +78,7 @@ export const demoFindings: WorkflowFinding[] = [
     lineEnd: 19,
     offendingSnippet: "- uses: vendor/deploy-action@v1",
     autofixSupported: true,
+    fixMode: "deterministic",
     recommendedFix:
       "Resolve v1 to a full SHA and replace the mutable reference.",
     semanticLocation: "uses:vendor/deploy-action@v1",
@@ -98,6 +99,7 @@ export const demoFindings: WorkflowFinding[] = [
     lineEnd: 12,
     offendingSnippet: "on: pull_request_target",
     autofixSupported: false,
+    fixMode: "assisted",
     recommendedFix:
       "Avoid executing PR-controlled code under pull_request_target.",
     semanticLocation: "on.pull_request_target",

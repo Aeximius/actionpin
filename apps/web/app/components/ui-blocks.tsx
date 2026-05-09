@@ -69,3 +69,34 @@ export function SeverityBadge({ severity }: { severity: string }) {
     </span>
   )
 }
+
+export function RemediationBadge({
+  autofixSupported,
+  fixMode,
+}: {
+  autofixSupported: boolean
+  fixMode: string
+}) {
+  const label = autofixSupported
+    ? "Auto-fix ready"
+    : fixMode === "assisted"
+      ? "Guided fix"
+      : "Manual review"
+
+  return (
+    <span
+      className={cn(
+        "inline-flex rounded-full px-2.5 py-1 text-xs font-medium",
+        autofixSupported && "bg-emerald-500/10 text-emerald-700",
+        !autofixSupported &&
+          fixMode === "assisted" &&
+          "bg-primary/10 text-primary",
+        !autofixSupported &&
+          fixMode !== "assisted" &&
+          "bg-muted text-muted-foreground"
+      )}
+    >
+      {label}
+    </span>
+  )
+}

@@ -6,7 +6,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 import type { WorkflowFinding } from "@workspace/types"
 
 import { DataTable } from "../../components/data-table"
-import { SeverityBadge } from "../../components/ui-blocks"
+import { RemediationBadge, SeverityBadge } from "../../components/ui-blocks"
 
 const columns: ColumnDef<WorkflowFinding>[] = [
   {
@@ -32,6 +32,16 @@ const columns: ColumnDef<WorkflowFinding>[] = [
     header: "Workflow",
     cell: ({ row }) => (
       <span className="text-muted-foreground">{row.original.filePath}</span>
+    ),
+  },
+  {
+    accessorKey: "autofixSupported",
+    header: "Remediation",
+    cell: ({ row }) => (
+      <RemediationBadge
+        autofixSupported={row.original.autofixSupported}
+        fixMode={row.original.fixMode}
+      />
     ),
   },
 ]

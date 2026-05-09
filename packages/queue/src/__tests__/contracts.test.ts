@@ -4,6 +4,7 @@ import {
   aiGeneratePayloadSchema,
   prScanPayloadSchema,
   queueNames,
+  remediationRunPayloadSchema,
   repoScanJobId,
   repoScanPayloadSchema,
 } from "../index.js"
@@ -15,6 +16,7 @@ describe("queue contracts", () => {
       repoScan: "repo.scan",
       prScan: "pr.scan",
       fixPrCreate: "fix-pr.create",
+      remediationRun: "remediation.run",
       digestWeekly: "digest.weekly",
       repoRescanScheduled: "repo.rescan.scheduled",
       aiGenerate: "ai.generate",
@@ -91,10 +93,32 @@ describe("queue contracts", () => {
             lineEnd: null,
             offendingSnippet: null,
             autofixSupported: true,
+            fixMode: "deterministic",
             recommendedFix: "Add contents: read.",
             semanticLocation: "workflow.permissions",
           },
         },
+      })
+    ).not.toThrow()
+  })
+
+  it("validates remediation run payloads for repo and organization scopes", () => {
+    expect(() =>
+      remediationRunPayloadSchema.parse({
+        remediationRunId: "run_123",
+        organizationId: "org_123",
+        repositoryId: "repo_123",
+        scope: "repository",
+        requestedByUserId: "user_123",
+      })
+    ).not.toThrow()
+
+    expect(() =>
+      remediationRunPayloadSchema.parse({
+        remediationRunId: "run_456",
+        organizationId: "org_123",
+        scope: "organization",
+        requestedByUserId: "user_123",
       })
     ).not.toThrow()
   })

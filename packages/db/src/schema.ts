@@ -69,9 +69,23 @@ export const fixPullRequestStatusEnum = pgEnum("fix_pull_request_status", [
   "closed",
   "failed",
 ])
+export const remediationRunStatusEnum = pgEnum("remediation_run_status", [
+  "queued",
+  "running",
+  "succeeded",
+  "partial",
+  "failed",
+  "skipped",
+  "blocked",
+])
+export const remediationRunScopeEnum = pgEnum("remediation_run_scope", [
+  "repository",
+  "organization",
+])
 export const aiArtifactTypeEnum = pgEnum("ai_artifact_type", [
   "finding_explainer",
   "remediation_plan",
+  "assisted_remediation",
   "pr_review_summary",
   "weekly_digest_summary",
   "policy_recommendation",
@@ -405,6 +419,60 @@ export const fixPullRequestFindings = pgTable("fix_pull_request_findings", {
     .references(() => findings.id),
   ...timestamps,
 })
+
+export const remediationRuns = pgTable(
+  "remediation_runs",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    repositoryId: uuid("repository_id").references(() => repositories.id),
+    requestedByUserId: uuid("requested_by_user_id").references(() => users.id),
+    scope: remediationRunScopeEnum("scope").notNull(),
+    status: remediationRunStatusEnum("status").notNull().default("queued"),
+    summaryJson: jsonb("summary_json").notNull().default(sql`'{}'::jsonb`),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("remediation_runs_organization_created_at_idx").on(
+      table.organizationId,
+      table.createdAt
+    ),
+    index("remediation_runs_repository_status_idx").on(
+      table.repositoryId,
+      table.status
+    ),
+  ]
+)
+
+export const remediationRunFindings = pgTable(
+  "remediation_run_findings",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    remediationRunId: uuid("remediation_run_id")
+      .notNull()
+      .references(() => remediationRuns.id),
+    findingId: uuid("finding_id")
+      .notNull()
+      .references(() => findings.id),
+    result: text("result").notNull().default("queued"),
+    metadataJson: jsonb("metadata_json").notNull().default(sql`'{}'::jsonb`),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("remediation_run_findings_run_finding_idx").on(
+      table.remediationRunId,
+      table.findingId
+    ),
+  ]
+)
 
 export const orgPolicies = pgTable("org_policies", {
   id: uuid("id")

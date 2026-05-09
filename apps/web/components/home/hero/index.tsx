@@ -13,27 +13,27 @@ const tabData = [
     {
         icon: Cpu,
         title: "SHA Pinning",
-        image: "/images/hero-18-img.webp",
+        image: "/images/platform/hero-sha-pinning.webp",
     },
     {
         icon: LayoutGrid,
         title: "Permissions",
-        image: "/images/hero-18-img.webp",
+        image: "/images/platform/hero-permissions.webp",
     },
     {
         icon: RefreshCw,
         title: "PR Events",
-        image: "/images/hero-18-img.webp",
+        image: "/images/platform/hero-pr-events.webp",
     },
     {
         icon: Server,
         title: "Third-Party Actions",
-        image: "/images/hero-18-img.webp",
+        image: "/images/platform/hero-third-party-actions.webp",
     },
     {
         icon: HardDrive,
         title: "Fix PRs",
-        image: "/images/hero-18-img.webp",
+        image: "/images/platform/hero-fix-prs.webp",
     }
 ];
 
@@ -190,8 +190,8 @@ const HeroSection = () => {
                                                             src={tab.image}
                                                             alt={tab.title}
                                                             className="w-full h-auto rounded-xl shadow-2xl"
-                                                            width={1160}
-                                                            height={562}
+                                                            width={2320}
+                                                            height={1124}
                                                             unoptimized
                                                         />
                                                         <div className="absolute bottom-0 left-0 w-full h-16 md:h-20 lg:h-52 bg-[linear-gradient(180deg,rgba(3,7,18,0)_0%,#030712_90.13%)]" />

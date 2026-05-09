@@ -14,6 +14,8 @@ import {
   organizationMemberships,
   organizations,
   orgPolicies,
+  or,
+  remediationRuns,
   repositories,
   scans,
   sql,
@@ -38,6 +40,7 @@ import {
   queueJobId,
   repoScanJobId,
   type FixPrCreatePayload,
+  type RemediationRunPayload,
   type RepoScanPayload,
 } from "@workspace/queue"
 import {
@@ -828,6 +831,65 @@ async function enqueueFixPullRequest(payload: FixPrCreatePayload) {
   }
 }
 
+async function enqueueRemediationRun(payload: RemediationRunPayload) {
+  if (!process.env.REDIS_URL) {
+    throw new Error("REDIS_URL is required to queue safe hardening runs")
+  }
+
+  const queues = createActionPinQueues(process.env.REDIS_URL)
+
+  try {
+    await queues.remediationRun.add("remediation.run", payload, {
+      jobId: queueJobId(
+        "remediation-run",
+        payload.scope,
+        payload.scope === "repository"
+          ? payload.repositoryId
+          : payload.organizationId,
+        payload.remediationRunId
+      ),
+    })
+    console.info("Safe hardening run queued", {
+      remediationRunId: payload.remediationRunId,
+      scope: payload.scope,
+    })
+  } finally {
+    await queues.connection.quit()
+  }
+}
+
+async function findActiveRemediationRun({
+  organizationId,
+  repositoryId,
+}: {
+  organizationId: string
+  repositoryId: string | null
+}) {
+  const db = getAppDb()
+  const conditions = [
+    eq(remediationRuns.organizationId, organizationId),
+    inArray(remediationRuns.status, ["queued", "running"]),
+  ]
+
+  if (repositoryId) {
+    conditions.push(
+      or(
+        eq(remediationRuns.scope, "organization"),
+        eq(remediationRuns.repositoryId, repositoryId)
+      )!
+    )
+  }
+
+  const [run] = await db
+    .select({ id: remediationRuns.id })
+    .from(remediationRuns)
+    .where(and(...conditions))
+    .orderBy(desc(remediationRuns.createdAt))
+    .limit(1)
+
+  return run ?? null
+}
+
 async function updateRepositoryScanEntitlements({
   organizationId,
   activeRepositoryIds,
@@ -1505,8 +1567,14 @@ export async function getFindingDetailData(
     finding.autofixSupported
       ? Promise.resolve(null)
       : getAiArtifactView({
-          artifactType: "remediation_plan",
-          sourceKey: `remediation:${finding.fingerprint}`,
+          artifactType:
+            workflowFinding.fixMode === "assisted"
+              ? "assisted_remediation"
+              : "remediation_plan",
+          sourceKey:
+            workflowFinding.fixMode === "assisted"
+              ? `assisted:${finding.fingerprint}`
+              : `remediation:${finding.fingerprint}`,
           availability,
         }),
   ])
@@ -1727,6 +1795,175 @@ export async function queueFindingFixPullRequest({
 
   return {
     queued: true as const,
+  }
+}
+
+export async function queueRepositorySafeHardening({
+  userEmail,
+  repositoryId,
+}: {
+  userEmail: string
+  repositoryId: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  if (
+    !isFeatureEnabledForPlan({
+      plan: organization.plan,
+      billingStatus: organization.billingStatus,
+      feature: "fixPrEnabled",
+    })
+  ) {
+    return {
+      queued: false as const,
+      reason: "plan_limit" as const,
+    }
+  }
+
+  const db = getAppDb()
+  const [[domainUser], [repository]] = await Promise.all([
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, userEmail))
+      .limit(1),
+    db
+      .select({ id: repositories.id })
+      .from(repositories)
+      .where(
+        and(
+          eq(repositories.id, repositoryId),
+          eq(repositories.organizationId, organization.id),
+          eq(repositories.scanEnabled, true)
+        )
+      )
+      .limit(1),
+  ])
+
+  if (!domainUser || !repository) {
+    return null
+  }
+
+  const activeRun = await findActiveRemediationRun({
+    organizationId: organization.id,
+    repositoryId,
+  })
+
+  if (activeRun) {
+    return {
+      queued: false as const,
+      reason: "already_running" as const,
+      remediationRunId: activeRun.id,
+    }
+  }
+
+  const [run] = await db
+    .insert(remediationRuns)
+    .values({
+      organizationId: organization.id,
+      repositoryId,
+      requestedByUserId: domainUser.id,
+      scope: "repository",
+      status: "queued",
+      summaryJson: {},
+    })
+    .returning({ id: remediationRuns.id })
+
+  if (!run) {
+    return null
+  }
+
+  await enqueueRemediationRun({
+    remediationRunId: run.id,
+    organizationId: organization.id,
+    repositoryId,
+    scope: "repository",
+    requestedByUserId: domainUser.id,
+  })
+
+  return {
+    queued: true as const,
+    remediationRunId: run.id,
+  }
+}
+
+export async function queueOrganizationSafeHardening({
+  userEmail,
+}: {
+  userEmail: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  if (
+    !isFeatureEnabledForPlan({
+      plan: organization.plan,
+      billingStatus: organization.billingStatus,
+      feature: "fixPrEnabled",
+    })
+  ) {
+    return {
+      queued: false as const,
+      reason: "plan_limit" as const,
+    }
+  }
+
+  const db = getAppDb()
+  const [domainUser] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, userEmail))
+    .limit(1)
+
+  if (!domainUser) {
+    return null
+  }
+
+  const activeRun = await findActiveRemediationRun({
+    organizationId: organization.id,
+    repositoryId: null,
+  })
+
+  if (activeRun) {
+    return {
+      queued: false as const,
+      reason: "already_running" as const,
+      remediationRunId: activeRun.id,
+    }
+  }
+
+  const [run] = await db
+    .insert(remediationRuns)
+    .values({
+      organizationId: organization.id,
+      requestedByUserId: domainUser.id,
+      scope: "organization",
+      status: "queued",
+      summaryJson: {},
+    })
+    .returning({ id: remediationRuns.id })
+
+  if (!run) {
+    return null
+  }
+
+  await enqueueRemediationRun({
+    remediationRunId: run.id,
+    organizationId: organization.id,
+    scope: "organization",
+    requestedByUserId: domainUser.id,
+  })
+
+  return {
+    queued: true as const,
+    remediationRunId: run.id,
   }
 }
 

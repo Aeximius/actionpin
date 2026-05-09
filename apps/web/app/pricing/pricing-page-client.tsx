@@ -183,14 +183,14 @@ function PricingCta({
 
   if (href.startsWith("mailto:")) {
     return (
-      <Button asChild className={className} variant={variant}>
+      <Button asChild className={className} size="app" variant={variant}>
         <a href={href}>{children}</a>
       </Button>
     )
   }
 
   return (
-    <Button asChild className={className} variant={variant}>
+    <Button asChild className={className} size="app" variant={variant}>
       <Link href={href} prefetch={false}>
         {children}
       </Link>

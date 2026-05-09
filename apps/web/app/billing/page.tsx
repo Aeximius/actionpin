@@ -21,6 +21,7 @@ import type { BillingPlan, BillingStatus } from "@workspace/types"
 
 import { AppShell } from "../components/app-shell"
 import { PageHeader } from "../components/ui-blocks"
+import { getBillingStatusMeta } from "../lib/billing-status"
 import { getBillingData } from "../lib/data-access"
 import { requireWorkspaceSession } from "../lib/server-session"
 import { buildNoIndexMetadata } from "../site-metadata"
@@ -161,6 +162,8 @@ function CurrentPlanCard({
   canManageBilling: boolean
   plan: BillingPlan
 }) {
+  const statusMeta = getBillingStatusMeta(billingStatus)
+
   return (
     <article className="rounded-md border border-border bg-card p-5 text-card-foreground shadow-sm">
       <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
@@ -172,22 +175,22 @@ function CurrentPlanCard({
           <span className="inline-flex rounded-md bg-secondary px-2.5 py-1 text-sm font-medium text-secondary-foreground">
             {formatPlanLabel(plan)}
           </span>
-          <div className="mt-3 flex items-baseline gap-1">
-            <span className="text-3xl font-semibold tracking-tight">
-              {formatBillingStatus(billingStatus)}
-            </span>
-            <span className="text-sm text-muted-foreground">status</span>
-          </div>
+          <p className="mt-3 text-3xl font-semibold tracking-tight">
+            {statusMeta.headline}
+          </p>
+          <p className="mt-2 max-w-md text-sm text-muted-foreground">
+            {statusMeta.description}
+          </p>
         </div>
         {canManageBilling ? (
           <form action="/api/billing/portal" method="post">
-            <Button className="w-full sm:w-auto" type="submit">
+            <Button className="w-full sm:w-auto" size="app" type="submit">
               Upgrade
               <Rocket className="size-4" />
             </Button>
           </form>
         ) : (
-          <Button className="w-full sm:w-auto" disabled type="button">
+          <Button className="w-full sm:w-auto" disabled size="app" type="button">
             Upgrade
             <Rocket className="size-4" />
           </Button>
@@ -265,18 +268,20 @@ function PaymentStatusBadge({
 }
 
 function BillingStatusBadge({ status }: { status: BillingStatus }) {
-  const isActive = status === "active" || status === "trialing"
+  const statusMeta = getBillingStatusMeta(status)
 
   return (
     <span
       className={cn(
-        "rounded-md px-2 py-1 text-xs font-medium capitalize",
-        isActive
+        "rounded-md px-2 py-1 text-xs font-medium",
+        statusMeta.tone === "positive"
           ? "bg-primary/10 text-primary"
-          : "bg-destructive/10 text-destructive"
+          : statusMeta.tone === "attention"
+            ? "bg-destructive/10 text-destructive"
+            : "bg-secondary text-secondary-foreground"
       )}
     >
-      {formatBillingStatus(status)}
+      {statusMeta.badgeLabel}
     </span>
   )
 }
@@ -299,8 +304,4 @@ function formatLimitUsage(value: number, limit: number | null) {
 
 function formatPlanLabel(plan: BillingPlan) {
   return `${plan[0]?.toUpperCase() ?? ""}${plan.slice(1)} Plan`
-}
-
-function formatBillingStatus(status: BillingStatus) {
-  return status.replace("_", " ")
 }

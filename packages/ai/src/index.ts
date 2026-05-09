@@ -9,6 +9,7 @@ import {
   aiPrReviewSummarySchema,
   aiRemediationPlanSchema,
   aiWeeklyDigestSummarySchema,
+  assistedRemediationSchema,
   type AiArtifactType,
   type BillingPlan,
   type BillingStatus,
@@ -31,6 +32,13 @@ export type GenerateAiArtifactInput =
     }
   | {
       artifactType: "remediation_plan"
+      model?: string
+      finding: WorkflowFinding
+      repositoryFullName: string
+      workflowSnippet: string | null
+    }
+  | {
+      artifactType: "assisted_remediation"
       model?: string
       finding: WorkflowFinding
       repositoryFullName: string
@@ -138,9 +146,17 @@ export function buildAiSourceKey(input: {
 }) {
   if (
     input.artifactType === "finding_explainer" ||
-    input.artifactType === "remediation_plan"
+    input.artifactType === "remediation_plan" ||
+    input.artifactType === "assisted_remediation"
   ) {
-    return `${input.artifactType === "finding_explainer" ? "finding" : "remediation"}:${requiredValue(input.findingId, "findingId")}`
+    const prefix =
+      input.artifactType === "finding_explainer"
+        ? "finding"
+        : input.artifactType === "assisted_remediation"
+          ? "assisted"
+          : "remediation"
+
+    return `${prefix}:${requiredValue(input.findingId, "findingId")}`
   }
 
   if (input.artifactType === "pr_review_summary") {
@@ -218,6 +234,25 @@ async function generateStructuredArtifact(
       title: "AI remediation plan",
       summary: structuredJson.likelyRisk,
       contentMarkdown: renderRemediationPlan(structuredJson),
+      structuredJson,
+      model,
+      inputHash,
+      usedFallback: false,
+    }
+  }
+
+  if (input.artifactType === "assisted_remediation") {
+    const result = await generateObject({
+      model,
+      schema: assistedRemediationSchema,
+      prompt: buildPrompt(input),
+    })
+    const structuredJson = result.object
+    return {
+      artifactType: input.artifactType,
+      title: "Guided remediation",
+      summary: structuredJson.riskSummary,
+      contentMarkdown: renderAssistedRemediation(structuredJson),
       structuredJson,
       model,
       inputHash,
@@ -340,6 +375,32 @@ function buildFallbackArtifact(
     }
   }
 
+  if (input.artifactType === "assisted_remediation") {
+    const structuredJson = assistedRemediationSchema.parse({
+      fixMode: "assisted",
+      confidence: "medium",
+      riskSummary: input.finding.summary,
+      targetArchitecture: input.finding.recommendedFix,
+      steps: [input.finding.recommendedFix],
+      validationSteps: [
+        "Review the workflow diff before merging.",
+        "Run the affected GitHub Actions workflow on a test pull request.",
+      ],
+      pullRequestTemplate: null,
+    })
+
+    return {
+      artifactType: input.artifactType,
+      title: "Guided remediation",
+      summary: structuredJson.riskSummary,
+      contentMarkdown: renderAssistedRemediation(structuredJson),
+      structuredJson,
+      model,
+      inputHash,
+      usedFallback: true,
+    }
+  }
+
   if (input.artifactType === "pr_review_summary") {
     const structuredJson = aiPrReviewSummarySchema.parse({
       summary: `${input.changedWorkflowPaths.length} workflow file(s) changed with ${input.findingSummaries.length} ActionPin finding(s).`,
@@ -450,6 +511,23 @@ function renderRemediationPlan(input: z.infer<typeof aiRemediationPlanSchema>) {
     renderList("Validation", input.validationSteps),
     `**Confidence**\n${input.confidence}`,
     renderList("Assumptions", input.assumptions),
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+}
+
+function renderAssistedRemediation(
+  input: z.infer<typeof assistedRemediationSchema>
+) {
+  return [
+    `**Risk**\n${input.riskSummary}`,
+    `**Target architecture**\n${input.targetArchitecture}`,
+    renderList("Steps", input.steps),
+    renderList("Validation", input.validationSteps),
+    `**Confidence**\n${input.confidence}`,
+    input.pullRequestTemplate
+      ? `**PR template**\n${input.pullRequestTemplate}`
+      : null,
   ]
     .filter(Boolean)
     .join("\n\n")

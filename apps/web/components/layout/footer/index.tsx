@@ -23,11 +23,11 @@ const footerSections: FooterSection[] = [
         href: "/",
       },
       {
-        title: "Why action pin",
+        title: "How it works",
         href: "/#about",
       },
       {
-        title: "Checks",
+        title: "Security checks",
         href: "/#services",
       },
       {
@@ -35,7 +35,7 @@ const footerSections: FooterSection[] = [
         href: "/pricing",
       },
       {
-        title: "FAQ",
+        title: "Common questions",
         href: "/#faq",
       },
     ],
@@ -44,7 +44,7 @@ const footerSections: FooterSection[] = [
     title: "Resources",
     links: [
       {
-        title: "Best practices guide",
+        title: "Getting started guide",
         href: "/blogs/blog_1",
       },
       {
@@ -52,15 +52,15 @@ const footerSections: FooterSection[] = [
         href: "/blogs/blog_2",
       },
       {
-        title: "SHA pinning guide",
+        title: "Version pinning guide",
         href: "/blogs/blog_3",
       },
       {
-        title: "pull_request_target guide",
+        title: "Safer pull request guide",
         href: "/blogs/blog_4",
       },
       {
-        title: "Workflow security checklist",
+        title: "Security checklist",
         href: "/blogs/blog_6",
       },
     ],
@@ -81,7 +81,7 @@ const footerSections: FooterSection[] = [
         href: "/sign-in",
       },
       {
-        title: "Connect GitHub",
+        title: "Connect your GitHub account",
         href: "/connect",
       },
     ],
@@ -107,7 +107,7 @@ const Footer = () => {
                   </p>
                   <div className="flex gap-6">
                     <Link href="mailto:sales@actionpin.dev" className="text-muted-foreground hover:text-foreground duration-200">
-                      <span className="sr-only">Email sales</span>
+                      <span className="sr-only">Contact sales</span>
                       <Mail className="w-5 h-5" />
                     </Link>
                     <Link href="/pricing" className="text-muted-foreground hover:text-foreground duration-200">
@@ -115,7 +115,7 @@ const Footer = () => {
                       <WalletCards className="w-5 h-5" />
                     </Link>
                     <Link href="/blogs/blog_1" className="text-muted-foreground hover:text-foreground duration-200">
-                      <span className="sr-only">Resources</span>
+                      <span className="sr-only">Read the guides</span>
                       <BookOpen className="w-5 h-5" />
                     </Link>
                     <Link href="/sign-in" className="text-muted-foreground hover:text-foreground duration-200">

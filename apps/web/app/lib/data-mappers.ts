@@ -3,6 +3,7 @@ import type {
   BillingPlan,
   BillingStatus,
   DashboardOrgSummary,
+  FixMode,
   RepositorySummary,
   Severity,
   WorkflowFinding,
@@ -79,6 +80,17 @@ const recommendedFixByRuleKey: Record<WorkflowFinding["ruleKey"], string> = {
     "Add a workflow-level read-only permissions block.",
   "privileged-secret-exposure":
     "Remove secrets from untrusted jobs, split workflows by trust boundary, or require protected environment approvals.",
+}
+
+const fixModeByRuleKey: Record<WorkflowFinding["ruleKey"], FixMode> = {
+  "unpinned-third-party-action": "deterministic",
+  "overbroad-permissions": "deterministic",
+  "risky-pull-request-target": "assisted",
+  "long-lived-cloud-credentials": "assisted",
+  "unsafe-shell-interpolation": "assisted",
+  "untrusted-actions-in-privileged-jobs": "manual",
+  "missing-explicit-permissions": "deterministic",
+  "privileged-secret-exposure": "assisted",
 }
 
 export function emptySeverityCounts(): SeverityCounts {
@@ -177,6 +189,7 @@ export function buildWorkflowFinding(finding: FindingRow): WorkflowFinding {
     lineEnd: finding.lineEnd,
     offendingSnippet: null,
     autofixSupported: finding.autofixSupported,
+    fixMode: fixModeByRuleKey[finding.ruleKey],
     recommendedFix: recommendedFixByRuleKey[finding.ruleKey],
     semanticLocation: `${finding.ruleKey}:${finding.filePath}:${finding.lineStart ?? "workflow"}`,
   }

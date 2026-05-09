@@ -8,7 +8,7 @@ import type { WorkflowFinding } from "@workspace/types"
 
 import { DataTable } from "../components/data-table"
 import { DataTableSkeleton } from "../components/loading-skeletons"
-import { SeverityBadge } from "../components/ui-blocks"
+import { RemediationBadge, SeverityBadge } from "../components/ui-blocks"
 
 const columns: ColumnDef<WorkflowFinding>[] = [
   {
@@ -39,8 +39,12 @@ const columns: ColumnDef<WorkflowFinding>[] = [
   {
     accessorKey: "autofixSupported",
     header: "Remediation",
-    cell: ({ row }) =>
-      row.original.autofixSupported ? "Auto-fix ready" : "Manual review",
+    cell: ({ row }) => (
+      <RemediationBadge
+        autofixSupported={row.original.autofixSupported}
+        fixMode={row.original.fixMode}
+      />
+    ),
   },
 ]
 

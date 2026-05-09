@@ -6,7 +6,11 @@ import { Button } from "@workspace/ui/components/button"
 
 import { AppShell } from "../../components/app-shell"
 import { AiArtifactPanel } from "../../components/ai-artifact-panel"
-import { PageHeader, SeverityBadge } from "../../components/ui-blocks"
+import {
+  PageHeader,
+  RemediationBadge,
+  SeverityBadge,
+} from "../../components/ui-blocks"
 import {
   getFindingDetailData,
   queueFindingFixPullRequest,
@@ -76,10 +80,13 @@ export default async function FindingDetailPage({
             </div>
             <div>
               <dt className="text-xs tracking-[0.14em] text-muted-foreground uppercase">
-                Auto-fix
+                Remediation
               </dt>
               <dd className="mt-1 font-medium">
-                {finding.autofixSupported ? "supported" : "not supported"}
+                <RemediationBadge
+                  autofixSupported={finding.autofixSupported}
+                  fixMode={finding.fixMode}
+                />
               </dd>
             </div>
           </dl>
@@ -103,6 +110,7 @@ export default async function FindingDetailPage({
             <form action={createFixPrAction}>
               <Button
                 type="submit"
+                size="app"
                 className="mt-5 w-full bg-primary text-primary-foreground hover:bg-primary/80"
               >
                 <GitPullRequestArrow className="size-4" />
@@ -118,7 +126,11 @@ export default async function FindingDetailPage({
           artifact={finding.aiExplainer}
         />
         <AiArtifactPanel
-          title="AI remediation plan"
+          title={
+            finding.fixMode === "assisted"
+              ? "Guided remediation"
+              : "AI remediation plan"
+          }
           artifact={finding.aiRemediationPlan}
         />
       </section>

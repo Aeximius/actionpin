@@ -54,13 +54,14 @@ const Feature = () => {
           </div>
           <div className="grid grid-cols-1 border-t border-border lg:grid-cols-2">
             <div className="border-r border-border p-5 sm:p-6">
-              <div className="relative flex h-full w-full items-end justify-end rounded-xl bg-[url('/images/feature-15-bg.webp')] bg-cover">
+              <div className="relative h-full min-h-[360px] w-full overflow-hidden rounded-xl border border-border bg-muted/20">
                 <Image
-                  src="/images/feature-15-img.webp"
+                  src="/images/platform/feature-security-checks.webp"
                   alt="GitHub Actions security review"
-                  width={500}
-                  height={500}
-                  className="max-h-full w-auto object-contain pt-6 pl-6 sm:pt-12 sm:pl-12"
+                  width={2400}
+                  height={1800}
+                  className="h-full w-full object-cover object-left-top"
+                  unoptimized
                 />
               </div>
             </div>

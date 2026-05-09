@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import {
   aiArtifactTypeSchema,
+  fixModeSchema,
   ruleKeySchema,
   severitySchema,
 } from "@workspace/types"
@@ -13,6 +14,7 @@ export const queueNames = {
   repoScan: "repo.scan",
   prScan: "pr.scan",
   fixPrCreate: "fix-pr.create",
+  remediationRun: "remediation.run",
   digestWeekly: "digest.weekly",
   repoRescanScheduled: "repo.rescan.scheduled",
   aiGenerate: "ai.generate",
@@ -56,7 +58,24 @@ export const fixPrCreatePayloadSchema = z.object({
   installationId: z.string().min(1),
   findingIds: z.array(z.string().min(1)).min(1),
   requestedByUserId: z.string().min(1),
+  remediationRunId: z.string().min(1).optional(),
 })
+
+export const remediationRunPayloadSchema = z.discriminatedUnion("scope", [
+  z.object({
+    remediationRunId: z.string().min(1),
+    organizationId: z.string().min(1),
+    repositoryId: z.string().min(1),
+    scope: z.literal("repository"),
+    requestedByUserId: z.string().min(1),
+  }),
+  z.object({
+    remediationRunId: z.string().min(1),
+    organizationId: z.string().min(1),
+    scope: z.literal("organization"),
+    requestedByUserId: z.string().min(1),
+  }),
+])
 
 export const digestWeeklyPayloadSchema = z.object({
   organizationId: z.string().min(1),
@@ -85,6 +104,7 @@ const workflowFindingInputSchema = z.object({
   lineEnd: z.number().int().nullable(),
   offendingSnippet: z.string().nullable(),
   autofixSupported: z.boolean(),
+  fixMode: fixModeSchema,
   recommendedFix: z.string().min(1),
   semanticLocation: z.string().min(1),
 })
@@ -99,6 +119,13 @@ export const aiGenerateRequestSchema = z.discriminatedUnion("artifactType", [
   }),
   z.object({
     artifactType: z.literal("remediation_plan"),
+    model: z.string().optional(),
+    finding: workflowFindingInputSchema,
+    repositoryFullName: z.string().min(1),
+    workflowSnippet: z.string().nullable(),
+  }),
+  z.object({
+    artifactType: z.literal("assisted_remediation"),
     model: z.string().optional(),
     finding: workflowFindingInputSchema,
     repositoryFullName: z.string().min(1),
@@ -144,6 +171,7 @@ export type InstallationSyncPayload = z.infer<typeof installationSyncPayloadSche
 export type RepoScanPayload = z.infer<typeof repoScanPayloadSchema>
 export type PrScanPayload = z.infer<typeof prScanPayloadSchema>
 export type FixPrCreatePayload = z.infer<typeof fixPrCreatePayloadSchema>
+export type RemediationRunPayload = z.infer<typeof remediationRunPayloadSchema>
 export type DigestWeeklyPayload = z.infer<typeof digestWeeklyPayloadSchema>
 export type AiGenerateRequest = z.infer<typeof aiGenerateRequestSchema>
 export type AiGeneratePayload = z.infer<typeof aiGeneratePayloadSchema>
@@ -184,6 +212,9 @@ export function createActionPinQueues(redisUrl: string) {
       ...queueOptions,
     }),
     fixPrCreate: new Queue<FixPrCreatePayload>(queueNames.fixPrCreate, {
+      ...queueOptions,
+    }),
+    remediationRun: new Queue<RemediationRunPayload>(queueNames.remediationRun, {
       ...queueOptions,
     }),
     digestWeekly: new Queue<DigestWeeklyPayload>(queueNames.digestWeekly, {

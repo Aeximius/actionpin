@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   applySupportedFixes,
+  buildAssistedRemediation,
   generateFindingFingerprint,
   scanWorkflow,
 } from "../index.js"
@@ -49,8 +50,14 @@ jobs:
     ).toMatchObject({
       severity: "high",
       autofixSupported: true,
+      fixMode: "deterministic",
       filePath: workflowPath,
       title: "Third-party action is not pinned to a full commit SHA",
+    })
+    expect(
+      findings.find((finding) => finding.ruleKey === "risky-pull-request-target")
+    ).toMatchObject({
+      fixMode: "assisted",
     })
   })
 
@@ -120,8 +127,61 @@ jobs:
     })
 
     expect(result.changed).toBe(true)
+    expect(result.confidence).toBe("high")
+    expect(result.applied).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleKey: "missing-explicit-permissions",
+          fixMode: "deterministic",
+          filePath: workflowPath,
+        }),
+      ])
+    )
+    expect(result.filesChanged).toEqual([workflowPath])
     expect(result.content).toContain("permissions:\n  contents: read\n")
     expect(result.content).toContain("      - run: pnpm test")
+  })
+
+  it("tightens job-level write-all permissions without weakening explicit read permissions", () => {
+    const yaml = `name: Release
+on: [push]
+permissions:
+  contents: read
+jobs:
+  publish:
+    permissions: write-all
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+  test:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - run: pnpm test
+`
+
+    const result = applySupportedFixes({
+      content: yaml,
+      findings: scanWorkflow({
+        repositoryId,
+        path: workflowPath,
+        content: yaml,
+      }),
+      resolvedActionShas: {},
+    })
+
+    expect(result.changed).toBe(true)
+    expect(result.content).toContain("  publish:\n    permissions:\n      contents: read\n")
+    expect(result.content).toContain("  test:\n    permissions:\n      contents: read\n")
+    expect(result.applied).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleKey: "overbroad-permissions",
+          confidence: "high",
+        }),
+      ])
+    )
   })
 
   it("pins third-party action refs only when a resolved SHA is supplied", () => {
@@ -156,8 +216,58 @@ jobs:
     })
 
     expect(unresolved.changed).toBe(false)
+    expect(unresolved.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleKey: "unpinned-third-party-action",
+          reason: "unresolved_action_ref",
+        }),
+      ])
+    )
     expect(resolved.content).toContain(
       "vendor/cache-action@0123456789abcdef0123456789abcdef01234567"
     )
+    expect(resolved.applied).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleKey: "unpinned-third-party-action",
+          assumption: expect.stringContaining("resolved"),
+        }),
+      ])
+    )
+  })
+
+  it("builds an assisted remediation pack for pull_request_target risks", () => {
+    const yaml = `name: PR
+on: pull_request_target
+permissions: write-all
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.event.pull_request.head.sha }}
+`
+    const finding = scanWorkflow({
+      repositoryId,
+      path: workflowPath,
+      content: yaml,
+    }).find((candidate) => candidate.ruleKey === "risky-pull-request-target")
+
+    expect(finding).toBeDefined()
+    expect(
+      buildAssistedRemediation({
+        finding: finding!,
+        repositoryFullName: "acme/app",
+      })
+    ).toMatchObject({
+      fixMode: "assisted",
+      confidence: "medium",
+      targetArchitecture: expect.stringContaining("split"),
+      validationSteps: expect.arrayContaining([
+        expect.stringContaining("pull request"),
+      ]),
+    })
   })
 })

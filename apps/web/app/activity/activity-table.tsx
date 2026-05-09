@@ -8,6 +8,18 @@ import type { ActivityLogEntry } from "@workspace/types"
 import { DataTable } from "../components/data-table"
 import { DataTableSkeleton } from "../components/loading-skeletons"
 
+function formatCompletedAt(value: string) {
+  const completedAt = new Date(value)
+
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(completedAt)
+}
+
 const columns: ColumnDef<ActivityLogEntry>[] = [
   {
     accessorKey: "eventLabel",
@@ -29,13 +41,22 @@ const columns: ColumnDef<ActivityLogEntry>[] = [
       </span>
     ),
   },
+  {
+    accessorKey: "createdAt",
+    header: "Completed",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground">
+        {formatCompletedAt(row.original.createdAt)}
+      </span>
+    ),
+  },
 ]
 
 export function ActivityTable() {
   const { data, isPending, isError } = useActivityQuery()
 
   if (isPending) {
-    return <DataTableSkeleton columns={3} rows={8} />
+    return <DataTableSkeleton columns={4} rows={8} />
   }
 
   if (isError) {

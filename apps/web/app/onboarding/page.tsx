@@ -90,6 +90,7 @@ function OnboardingAction({
   return (
     <Button
       asChild
+      size="app"
       className="mt-6 bg-primary text-primary-foreground hover:bg-primary/80"
     >
       <Link href={action.href} prefetch={false}>

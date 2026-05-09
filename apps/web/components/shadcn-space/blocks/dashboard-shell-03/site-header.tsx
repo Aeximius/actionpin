@@ -1,6 +1,8 @@
 import Link from "next/link"
 import { BadgeDollarSign, LifeBuoy, LogOut, PlugZap } from "lucide-react"
+import type { BillingStatus, BillingPlan } from "@workspace/types"
 
+import { formatBillingStatus } from "@/app/lib/billing-status"
 import { ThemeToggle } from "@/app/components/theme-toggle"
 import {
   Avatar,
@@ -19,9 +21,9 @@ import {
 import { SidebarTrigger } from "@workspace/ui/components/sidebar"
 
 type SiteHeaderProps = {
-  billingStatus: string
+  billingStatus: BillingStatus
   onSignOut: () => Promise<void>
-  plan: string
+  plan: BillingPlan
   showInstallApp: boolean
   title: string
   userAvatarUrl?: string
@@ -107,7 +109,7 @@ export function SiteHeader({
               <div className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/40 px-2.5 py-2">
                 <span>Status</span>
                 <span className="font-medium text-foreground capitalize">
-                  {billingStatus}
+                  {formatBillingStatus(billingStatus)}
                 </span>
               </div>
             </div>

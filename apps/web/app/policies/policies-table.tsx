@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 import {
   defaultOrgPolicy,
@@ -37,6 +37,7 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table"
+import { cn } from "@workspace/ui/lib/utils"
 
 import { SeverityBadge } from "../components/ui-blocks"
 
@@ -75,22 +76,37 @@ function PolicyField({
   )
 }
 
+function PolicyModeText({ mode }: { mode: PolicyMode }) {
+  return (
+    <span
+      className={cn(
+        "font-medium capitalize",
+        mode === "blocking" && "text-destructive",
+        mode === "warning" && "text-primary",
+        mode === "advisory" && "text-muted-foreground"
+      )}
+    >
+      {mode}
+    </span>
+  )
+}
+
 export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
   const [policyState, setPolicyState] = useState(policy)
   const [selectedRow, setSelectedRow] = useState<PolicyRow | null>(null)
   const [draftPolicy, setDraftPolicy] = useState<RulePolicy | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+  const [isTogglingRules, setIsTogglingRules] = useState<Record<string, boolean>>(
+    {}
+  )
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(10)
   const rows = buildPolicyRows(policyState)
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
-  const startIndex = pageIndex * pageSize
+  const currentPageIndex = Math.min(pageIndex, pageCount - 1)
+  const startIndex = currentPageIndex * pageSize
   const paginatedRows = rows.slice(startIndex, startIndex + pageSize)
-
-  useEffect(() => {
-    setPageIndex((currentPageIndex) => Math.min(currentPageIndex, pageCount - 1))
-  }, [pageCount])
 
   function openPolicyEditor(row: PolicyRow) {
     setSelectedRow(row)
@@ -117,6 +133,24 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
     })
   }
 
+  async function updatePolicyRule(ruleKey: RuleKey, nextRulePolicy: RulePolicy) {
+    const response = await fetch(`/api/policies/rules/${ruleKey}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(nextRulePolicy),
+    })
+
+    if (!response.ok) {
+      throw new Error("Policy update failed")
+    }
+
+    const payload = (await response.json()) as { policy: OrgPolicy }
+    setPolicyState(payload.policy)
+    return payload.policy
+  }
+
   async function savePolicyRule() {
     if (!selectedRow || !draftPolicy) {
       return
@@ -133,20 +167,7 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
     }
 
     try {
-      const response = await fetch(`/api/policies/rules/${selectedRow.ruleKey}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(nextRulePolicy),
-      })
-
-      if (!response.ok) {
-        throw new Error("Policy update failed")
-      }
-
-      const payload = (await response.json()) as { policy: OrgPolicy }
-      setPolicyState(payload.policy)
+      await updatePolicyRule(selectedRow.ruleKey, nextRulePolicy)
       closePolicyEditor()
     } catch (error) {
       setErrorMessage(
@@ -159,12 +180,40 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
     }
   }
 
+  async function togglePolicyRuleEnabled(row: PolicyRow, enabled: boolean) {
+    setIsTogglingRules((currentState) => ({
+      ...currentState,
+      [row.ruleKey]: true,
+    }))
+
+    try {
+      await updatePolicyRule(row.ruleKey, {
+        ...row.policy,
+        enabled,
+      })
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Policy update could not be saved."
+      )
+    } finally {
+      setIsTogglingRules((currentState) => ({
+        ...currentState,
+        [row.ruleKey]: false,
+      }))
+    }
+  }
+
   return (
     <>
       <div className="overflow-hidden rounded-md border bg-card text-card-foreground">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
+              <TableHead className="h-12 w-[108px] px-4 text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">
+                Enabled
+              </TableHead>
               <TableHead className="h-12 px-4 text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">
                 Configured rule
               </TableHead>
@@ -195,13 +244,35 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
                     }
                   }}
                 >
+                  <TableCell className="px-4 py-3">
+                    <div
+                      className="flex items-center"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                      }}
+                      onKeyDown={(event) => {
+                        event.stopPropagation()
+                      }}
+                    >
+                      <Switch
+                        aria-label={`${row.policy.enabled ? "Disable" : "Enable"} ${row.ruleKey}`}
+                        checked={row.policy.enabled}
+                        disabled={Boolean(isTogglingRules[row.ruleKey])}
+                        onCheckedChange={(enabled) => {
+                          void togglePolicyRuleEnabled(row, enabled)
+                        }}
+                      />
+                    </div>
+                  </TableCell>
                   <TableCell className="px-4 py-3 font-medium">
                     {row.ruleKey}
                   </TableCell>
                   <TableCell className="px-4 py-3">
                     <SeverityBadge severity={row.policy.severity} />
                   </TableCell>
-                  <TableCell className="px-4 py-3">{row.policy.mode}</TableCell>
+                  <TableCell className="px-4 py-3">
+                    <PolicyModeText mode={row.policy.mode} />
+                  </TableCell>
                   <TableCell className="px-4 py-3">
                     {row.policy.autofixEnabled ? "auto-fix" : "manual"}
                   </TableCell>
@@ -210,7 +281,7 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
             ) : (
               <TableRow>
                 <TableCell
-                  colSpan={4}
+                  colSpan={5}
                   className="h-24 text-center text-muted-foreground"
                 >
                   No configured policy rules found.
@@ -246,11 +317,11 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
           </div>
           <div className="flex items-center justify-between gap-3 sm:justify-end">
             <span className="text-muted-foreground">
-              Page {pageIndex + 1} of {pageCount}
+              Page {currentPageIndex + 1} of {pageCount}
             </span>
             <div className="flex items-center gap-2">
               <Button
-                disabled={pageIndex === 0}
+                disabled={currentPageIndex === 0}
                 onClick={() => setPageIndex((currentPageIndex) => currentPageIndex - 1)}
                 size="sm"
                 type="button"
@@ -259,7 +330,7 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
                 Previous
               </Button>
               <Button
-                disabled={pageIndex >= pageCount - 1}
+                disabled={currentPageIndex >= pageCount - 1}
                 onClick={() => setPageIndex((currentPageIndex) => currentPageIndex + 1)}
                 size="sm"
                 type="button"
@@ -382,6 +453,7 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
           <DialogFooter>
             <Button
               type="button"
+              size="app"
               variant="outline"
               disabled={isSaving}
               onClick={closePolicyEditor}
@@ -390,6 +462,7 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
             </Button>
             <Button
               type="button"
+              size="app"
               disabled={isSaving}
               onClick={() => {
                 void savePolicyRule()

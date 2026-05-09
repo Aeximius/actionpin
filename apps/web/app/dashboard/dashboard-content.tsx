@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   BookOpenCheck,
   GitPullRequestArrow,
+  Play,
   Radar,
 } from "lucide-react"
 import * as React from "react"
@@ -99,8 +100,10 @@ export function DashboardContent() {
             className="bg-primary text-primary-foreground hover:bg-primary/80"
             disabled={isScanning}
             onClick={runOrganizationScan}
+            size="app"
             type="button"
           >
+            <Play className="size-4" />
             {isScanning ? "Queueing..." : "Run org scan"}
           </Button>
         }

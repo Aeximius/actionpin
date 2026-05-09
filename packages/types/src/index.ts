@@ -22,9 +22,12 @@ export const billingStatusSchema = z.enum([
   "inactive",
 ])
 export const policyModeSchema = z.enum(["advisory", "warning", "blocking"])
+export const fixModeSchema = z.enum(["deterministic", "assisted", "manual"])
+export const fixConfidenceSchema = z.enum(["high", "medium", "low"])
 export const aiArtifactTypeSchema = z.enum([
   "finding_explainer",
   "remediation_plan",
+  "assisted_remediation",
   "pr_review_summary",
   "weekly_digest_summary",
   "policy_recommendation",
@@ -60,6 +63,8 @@ export type FindingStatus = z.infer<typeof findingStatusSchema>
 export type BillingPlan = z.infer<typeof billingPlanSchema>
 export type BillingStatus = z.infer<typeof billingStatusSchema>
 export type PolicyMode = z.infer<typeof policyModeSchema>
+export type FixMode = z.infer<typeof fixModeSchema>
+export type FixConfidence = z.infer<typeof fixConfidenceSchema>
 export type RuleKey = z.infer<typeof ruleKeySchema>
 export type AiArtifactType = z.infer<typeof aiArtifactTypeSchema>
 export type AiArtifactStatus = z.infer<typeof aiArtifactStatusSchema>
@@ -73,6 +78,7 @@ export interface RuleDefinition {
   whyItMatters: string
   detectionLogic: string
   autofixSupported: boolean
+  fixMode: FixMode
   recommendedFix: string
   references: string[]
 }
@@ -90,8 +96,40 @@ export interface WorkflowFinding {
   lineEnd: number | null
   offendingSnippet: string | null
   autofixSupported: boolean
+  fixMode: FixMode
   recommendedFix: string
   semanticLocation: string
+}
+
+export interface AppliedRemediation {
+  fingerprint: string
+  ruleKey: RuleKey
+  filePath: string
+  fixMode: "deterministic"
+  confidence: FixConfidence
+  assumption: string
+}
+
+export interface SkippedRemediation {
+  fingerprint: string
+  ruleKey: RuleKey
+  filePath: string
+  reason:
+    | "unresolved_action_ref"
+    | "unsupported_fix_mode"
+    | "ambiguous_permissions"
+    | "finding_not_present"
+}
+
+export interface ApplySupportedFixesResult {
+  changed: boolean
+  content: string
+  confidence: FixConfidence | null
+  appliedFindingFingerprints: string[]
+  applied: AppliedRemediation[]
+  skipped: SkippedRemediation[]
+  assumptions: string[]
+  filesChanged: string[]
 }
 
 export interface RulePolicy {
@@ -233,6 +271,16 @@ export const aiRemediationPlanSchema = z.object({
   assumptions: z.array(z.string()),
 })
 
+export const assistedRemediationSchema = z.object({
+  fixMode: z.literal("assisted"),
+  confidence: fixConfidenceSchema,
+  riskSummary: z.string().min(1),
+  targetArchitecture: z.string().min(1),
+  steps: z.array(z.string().min(1)).min(1),
+  validationSteps: z.array(z.string().min(1)).min(1),
+  pullRequestTemplate: z.string().min(1).nullable(),
+})
+
 export const aiPrReviewSummarySchema = z.object({
   summary: z.string().min(1),
   riskChange: z.enum(["lower", "no_change", "higher", "unknown"]),
@@ -272,6 +320,7 @@ export const aiPolicyRecommendationSchema = z.object({
 
 export type AiFindingExplainer = z.infer<typeof aiFindingExplainerSchema>
 export type AiRemediationPlan = z.infer<typeof aiRemediationPlanSchema>
+export type AssistedRemediation = z.infer<typeof assistedRemediationSchema>
 export type AiPrReviewSummary = z.infer<typeof aiPrReviewSummarySchema>
 export type AiWeeklyDigestSummary = z.infer<typeof aiWeeklyDigestSummarySchema>
 export type AiPolicyRecommendation = z.infer<

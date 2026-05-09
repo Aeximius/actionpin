@@ -20,6 +20,7 @@ const baseFinding = {
   lineEnd: 4,
   offendingSnippet: "pull_request_target",
   autofixSupported: false,
+  fixMode: "assisted",
   recommendedFix: "Split privileged and untrusted workflow behavior.",
   semanticLocation: "on.pull_request_target",
 } as const
