@@ -1,25 +1,107 @@
 ---
-title: A Guide to Building Scalable Digital Platforms
-excerpt: A Guide to Building Scalable Digital Platforms
-date: 2026-03-05
+title: "GitHub Actions SHA Pinning: What to Pin and How to Roll It Out"
+excerpt: "Full SHA pinning is one of the clearest GitHub Actions security controls. Here is how to apply it without creating maintenance pain."
+date: 2026-05-06
 coverImage: /images/blog/blog-img-3.webp
-author: Arlene McCoy
-detail: We create conversion-driven layouts and visual structures that turn visitors into customers while keeping your brand visually powerful.
-tag: Resources
+author: action pin team
+detail: "A practical rollout plan for SHA pinning in GitHub Actions, including what to pin first and how to handle updates safely."
+tag: Supply Chain
 ---
 
-### Editing Content
+When people talk about GitHub Actions supply-chain security, SHA pinning comes up first for a reason. It is one of the few controls that directly reduces the risk of a third-party action changing underneath you.
 
-You can choose to set up different types of input fields depending on your content. For instance, a blog might have a title, a slug, and a long-form field for formatted content. These may be different for a product directory or a photo blog, where you may need to add an image field. To edit the fields each CMS item will have, click on any of the column titles. This will trigger a modal to add new fields, where you can also re-arrange the fields or modify or delete the existing ones.
+The problem is operational, not conceptual. Teams know they should pin, but they worry about maintenance cost and update friction.
 
-### Adding Content to the Canvas
+## Why full SHA pinning matters
 
-After setting up the content, go back to the canvas. Your collections are accessible from the Insert menu. Open the Insert menu, navigate to the CMS Content section, and drag and drop your collection onto the canvas. This will add a special stack with layers connected to your data. From here, you can edit the visual properties on the right, just as you would do with a regular Stack.
+A version tag like `@v4` is readable, but it is not immutable. A compromised maintainer or force-moved tag can change what your workflow runs.
 
-### Add a Page with Content
+A full commit SHA is different:
 
-If you wish to add a page instead that will automatically be populated with data from the CMS, navigate to the left panel. One you are in the Pages tab, click on the + button next to the CMS section. If you add the Index page, a page will be added with a list of all of the items in your collection. If you add the Detail page, you will be presented with a page with content from your individual items.
+```yaml
+- uses: some/action@aabbccddeeff00112233445566778899aabbccdd
+```
 
-Note: If you chose to add the sample data, a new detail page called /blog will be added to your website, and you will find the stack of content added into the page for you.
+That reference points to one exact revision.
 
-The detail page will display content pulled from the first entry of the collection by default. In order to preview other items in the collection, change the content by selecting a different item from the dropdown menu.
+## What to pin first
+
+If you have not pinned anything yet, do not treat every action as equally urgent.
+
+Start here:
+
+1. Third-party actions with write access
+2. Deployment and release workflows
+3. Actions running in privileged contexts
+4. Popular actions with wide transitive usage across repositories
+
+This gets risk down faster than trying to convert every workflow in alphabetical order.
+
+## What usually does not need the same urgency
+
+First-party GitHub actions still deserve review, but the biggest supply-chain concern is usually external code you do not control.
+
+That means the highest-value remediation targets are often:
+
+- vendor actions
+- community-maintained actions
+- internal references that still follow mutable tags
+
+## How to roll out pinning without chaos
+
+The wrong rollout is a giant one-off migration with no update process.
+
+The right rollout is:
+
+### 1. Inventory workflow usage
+
+Find every `uses:` reference and separate:
+
+- GitHub-maintained actions
+- internal actions
+- third-party actions
+
+### 2. Replace mutable third-party references with full SHAs
+
+Make the change repository by repository or workflow by workflow.
+
+### 3. Preserve readability in comments or documentation
+
+Many teams keep a short comment near the pin to show the human-friendly version:
+
+```yaml
+- uses: vendor/action@aabbccddeeff00112233445566778899aabbccdd # v2.4.1
+```
+
+### 4. Add a review process for updates
+
+Pinning is not “set and forget.” You still need a sane update path. The difference is that updates become explicit code review events instead of silent drift.
+
+## The real objection: maintenance
+
+This is the most common pushback, and it is fair. SHA pinning adds maintenance overhead if you manage it manually across many repositories.
+
+The answer is not to skip pinning. The answer is to make updates reviewable and narrow:
+
+- scan for unpinned references
+- generate targeted remediation PRs
+- update only the actions that matter
+- let engineers review the exact change
+
+That keeps security control aligned with normal development workflow.
+
+## A practical policy model
+
+For small teams, a strong default is:
+
+- block new unpinned third-party actions
+- warn on existing legacy workflows
+- prioritize fixes in deployment and release paths first
+
+This avoids a painful all-at-once migration while still preventing the risk from growing.
+
+## Bottom line
+
+If you use third-party GitHub Actions, SHA pinning is not optional in the long run. It is one of the clearest ways to reduce supply-chain exposure in workflow automation.
+
+The teams that succeed are not the ones with the biggest policy documents. They are the ones that make pinning visible, reviewable, and easy to maintain.

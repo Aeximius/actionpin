@@ -1,4 +1,4 @@
-import type { NavigationSection } from "@/components/layout/navbar";
+import type { NavigationSection } from "@/components/layout/navbar"
 
 export const navigationData: NavigationSection[] = [
   {
@@ -6,29 +6,23 @@ export const navigationData: NavigationSection[] = [
     href: "/",
   },
   {
-    name: "About",
+    name: "Why action pin",
     href: "/#about",
   },
   {
-    name: "Services",
+    name: "Checks",
     href: "/#services",
   },
   {
     name: "Pricing",
-    href: "/#pricing",
+    href: "/pricing",
   },
   {
-    name: "Blogs",
-    href: "/#blogs",
-    items: [
-      {
-        name: "Blogs",
-        href: "/#blogs",
-      },
-      {
-        name: "Blog Details",
-        href: "/blogs/blog_1",
-      },
-    ]
-  }
-];
+    name: "Resources",
+    href: "/blogs",
+  },
+  {
+    name: "FAQ",
+    href: "/#faq",
+  },
+]

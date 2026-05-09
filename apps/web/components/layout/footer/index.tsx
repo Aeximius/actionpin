@@ -1,8 +1,8 @@
-import Logo from "@/assets/logo/logo";
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
 import SubFooter from "@/components/layout/footer/subfooter";
-import { AtSign, MessageCircle, Rss, Video } from "lucide-react";
+import { BookOpen, Mail, ShieldCheck, WalletCards } from "lucide-react";
+import NavbarBrand from "@/components/layout/navbar-brand";
 
 type FooterLink = {
   title: string;
@@ -16,81 +16,73 @@ type FooterSection = {
 
 const footerSections: FooterSection[] = [
   {
-    title: "Home",
+    title: "Product",
     links: [
       {
         title: "Home",
-        href: "#",
+        href: "/",
       },
       {
-        title: "About",
-        href: "#about",
+        title: "Why action pin",
+        href: "/#about",
       },
       {
-        title: "Services",
-        href: "#services",
-      },
-      {
-        title: "Case studies",
-        href: "#blogs",
+        title: "Checks",
+        href: "/#services",
       },
       {
         title: "Pricing",
-        href: "#pricing",
+        href: "/pricing",
+      },
+      {
+        title: "FAQ",
+        href: "/#faq",
       },
     ],
   },
   {
-    title: "Products",
+    title: "Resources",
     links: [
       {
-        title: "Intelligence",
-        href: "#",
+        title: "Best practices guide",
+        href: "/blogs/blog_1",
       },
       {
-        title: "Design Systems",
-        href: "#",
+        title: "Permissions guide",
+        href: "/blogs/blog_2",
       },
       {
-        title: "Automation",
-        href: "#",
+        title: "SHA pinning guide",
+        href: "/blogs/blog_3",
       },
       {
-        title: "Infrastructure",
-        href: "#",
+        title: "pull_request_target guide",
+        href: "/blogs/blog_4",
       },
       {
-        title: "Optimization",
-        href: "#",
+        title: "Workflow security checklist",
+        href: "/blogs/blog_6",
       },
     ],
   },
   {
-    title: "Services",
+    title: "Company",
     links: [
       {
-        title: "Tax Filing Services",
-        href: "#",
+        title: "Contact sales",
+        href: "mailto:sales@actionpin.dev",
       },
       {
-        title: "Compliance Management",
-        href: "#",
+        title: "Support",
+        href: "mailto:support@actionpin.dev",
       },
       {
-        title: "Delaware Franchise Tax Support",
-        href: "#",
+        title: "Sign in",
+        href: "/sign-in",
       },
       {
-        title: "1099 Filing Services",
-        href: "#",
-      },
-      {
-        title: "Advisory & Consultation",
-        href: "#",
-      },
-      {
-        title: "Dedicated Support",
-        href: "#",
+        title: "Connect GitHub",
+        href: "/connect",
       },
     ],
   },
@@ -104,29 +96,36 @@ const Footer = () => {
           <div className="relative z-10 flex flex-col gap-12 sm:gap-20">
             <div className="grid grid-cols-12 gap-6">
               <div className="lg:col-span-5 col-span-12 flex flex-col justify-between gap-12 lg:gap-24">
-                <Link href="#">
-                  <Logo />
+                <Link href="/" prefetch={false}>
+                  <NavbarBrand />
                 </Link>
-                <div className="flex gap-6">
-                  <Link href="#" className="text-muted-foreground hover:text-foreground duration-200">
-                    <span className="sr-only">Linkedin</span>
-                    <AtSign className="w-5 h-5" />
-                  </Link>
-                  <Link href="#" className="text-muted-foreground hover:text-foreground duration-200">
-                    <span className="sr-only">Twitter</span>
-                    <MessageCircle className="w-5 h-5" />
-                  </Link>
-                  <Link href="#" className="text-muted-foreground hover:text-foreground duration-200">
-                    <span className="sr-only">Instagram</span>
-                    <Rss className="w-5 h-5" />
-                  </Link>
-                  <Link href="#" className="text-muted-foreground hover:text-foreground duration-200">
-                    <span className="sr-only">Youtube</span>
-                    <Video className="w-5 h-5" />
-                  </Link>
+                <div className="max-w-md space-y-4">
+                  <p className="text-base text-muted-foreground">
+                    GitHub Actions security scanning and workflow hardening for
+                    small engineering teams. action pin helps you review risky
+                    workflow changes, tighten permissions, and ship safer CI/CD.
+                  </p>
+                  <div className="flex gap-6">
+                    <Link href="mailto:sales@actionpin.dev" className="text-muted-foreground hover:text-foreground duration-200">
+                      <span className="sr-only">Email sales</span>
+                      <Mail className="w-5 h-5" />
+                    </Link>
+                    <Link href="/pricing" className="text-muted-foreground hover:text-foreground duration-200">
+                      <span className="sr-only">Pricing</span>
+                      <WalletCards className="w-5 h-5" />
+                    </Link>
+                    <Link href="/blogs/blog_1" className="text-muted-foreground hover:text-foreground duration-200">
+                      <span className="sr-only">Resources</span>
+                      <BookOpen className="w-5 h-5" />
+                    </Link>
+                    <Link href="/sign-in" className="text-muted-foreground hover:text-foreground duration-200">
+                      <span className="sr-only">Sign in</span>
+                      <ShieldCheck className="w-5 h-5" />
+                    </Link>
+                  </div>
                 </div>
               </div>
-              <div className="lg:col-span-7 col-span-12 grid grid-cols-2 sm:grid-cols-3 gap-y-6">
+              <div className="lg:col-span-7 col-span-12 grid grid-cols-2 gap-y-6 sm:grid-cols-3">
                 {footerSections.map(({ title, links }, index) => (
                   <div key={index} className="flex flex-col gap-6">
                     <h4 className="text-base font-semibold text-foreground whitespace-nowrap">
@@ -149,23 +148,29 @@ const Footer = () => {
               </div>
             </div>
             <Separator orientation="horizontal" />
-            <div className="flex items-center justify-between md:flex-nowrap flex-wrap gap-6">
+            <div className="flex items-center justify-between gap-6 flex-wrap">
               <div className="flex sm:items-center items-start sm:flex-row flex-col gap-6">
                 <Link
-                  href="#"
+                  href="/pricing"
                   className="text-muted-foreground text-base font-normal hover:text-theme-primary duration-200"
                 >
-                  Terms & Conditions
+                  Pricing
                 </Link>
                 <Link
-                  href="#"
+                  href="/pricing#contact"
                   className="text-muted-foreground text-base font-normal hover:text-theme-primary duration-200"
                 >
-                  Privacy policy
+                  Contact
+                </Link>
+                <Link
+                  href="/#faq"
+                  className="text-muted-foreground text-base font-normal hover:text-theme-primary duration-200"
+                >
+                  FAQ
                 </Link>
               </div>
               <p className="text-base font-normal text-muted-foreground">
-                ©2026 Atomist, All rights reserved.
+                ©2026 action pin. GitHub Actions security for small teams.
               </p>
             </div>
           </div>

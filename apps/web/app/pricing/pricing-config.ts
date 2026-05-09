@@ -1,5 +1,7 @@
 export type PricingInterval = "monthly" | "annual"
-export type PricingPlanId = "free" | "starter" | "scale" | "enterprise"
+import type { BillingPlan } from "@workspace/types"
+
+export type PricingPlanId = BillingPlan
 
 export type PricingPlan = {
   id: PricingPlanId
@@ -8,7 +10,6 @@ export type PricingPlan = {
   description: string
   squareCount: 1 | 2 | 3 | 4
   features: string[]
-  isDecoy?: boolean
   isBestValue?: boolean
   contactHref?: string
   prices: Record<
@@ -32,15 +33,15 @@ export function getPricingPlans(): PricingPlan[] {
   return [
     {
       id: "free",
-      name: "Scout",
-      label: "Starter Plan",
+      name: "Free",
+      label: "Public Repos",
       description:
-        "Baseline workflow checks for one repository while you evaluate ActionPin.",
+        "Try action pin on a public repository before rolling it out to private code.",
       squareCount: 1,
       features: [
-        "1 private repository",
-        "Weekly workflow scan",
-        "Core GitHub Actions policy checks",
+        "1 public repository",
+        "On-demand workflow scans",
+        "Core GitHub Actions security checks",
         "Findings dashboard",
       ],
       prices: buildPlanPrices("free", {
@@ -50,14 +51,13 @@ export function getPricingPlans(): PricingPlan[] {
     },
     {
       id: "starter",
-      name: "Team",
-      label: "Popular Plan",
+      name: "Starter",
+      label: "Small Teams",
       description:
-        "A solid team plan, priced to make Scale the better long-term value.",
+        "Predictable pricing for teams securing a small set of private repositories.",
       squareCount: 2,
-      isDecoy: true,
       features: [
-        "5 private repositories",
+        "Up to 3 private repositories",
         "Daily workflow scans",
         "Pull request guardrails",
         "Email support",
@@ -68,35 +68,36 @@ export function getPricingPlans(): PricingPlan[] {
       }),
     },
     {
-      id: "scale",
-      name: "Scale",
-      label: "Best Value",
+      id: "team",
+      name: "Team",
+      label: "Most Popular",
       description:
-        "More repositories, AI remediation, and priority support for growing engineering teams.",
+        "Continuous scanning, reviewable fixes, and workflow guidance for growing engineering teams.",
       squareCount: 3,
       isBestValue: true,
       features: [
-        "25 private repositories",
+        "Up to 10 private repositories",
         "Continuous scans after workflow changes",
         "AI remediation plans",
         "Reviewable fix PRs",
         "Priority support",
       ],
-      prices: buildPlanPrices("scale", {
-        monthlyAmountCents: "ACTIONPIN_SCALE_MONTHLY_AMOUNT_CENTS",
-        annualAmountCents: "ACTIONPIN_SCALE_ANNUAL_AMOUNT_CENTS",
+      prices: buildPlanPrices("team", {
+        monthlyAmountCents: "ACTIONPIN_TEAM_MONTHLY_AMOUNT_CENTS",
+        annualAmountCents: "ACTIONPIN_TEAM_ANNUAL_AMOUNT_CENTS",
       }),
     },
     {
       id: "enterprise",
       name: "Enterprise",
-      label: "Company Plan",
+      label: "Custom",
       description:
-        "Custom governance, dedicated onboarding, and security review support.",
+        "Custom rollout, governance, and security review support for larger organizations.",
       squareCount: 4,
-      contactHref: "mailto:sales@actionpin.dev",
+      contactHref: "/pricing#contact",
       features: [
-        "Custom repository limits",
+        "25+ private repositories",
+        "Dedicated onboarding",
         "Dedicated account support",
         "Security and compliance review",
         "Custom policy rollout",
@@ -161,15 +162,20 @@ export function getPlanStripePriceId(
   interval: PricingInterval
 ) {
   const envName = getPlanStripePriceEnvName(planId, interval)
+  const fallbackEnvName =
+    planId === "team" ? getLegacyScaleStripePriceEnvName(interval) : null
 
-  return envName ? process.env[envName] : undefined
+  return (
+    process.env[envName] ??
+    (fallbackEnvName ? process.env[fallbackEnvName] : undefined)
+  )
 }
 
 function getFallbackAmounts(planId: PricingPlanId) {
   const fallbackAmounts = {
     free: { monthly: 0, annual: 0 },
-    starter: { monthly: 4900, annual: 4400 },
-    scale: { monthly: 14900, annual: 13400 },
+    starter: { monthly: 3900, annual: 3100 },
+    team: { monthly: 9900, annual: 7900 },
     enterprise: { monthly: null, annual: null },
   } satisfies Record<PricingPlanId, Record<PricingInterval, number | null>>
 
@@ -239,9 +245,9 @@ function getPlanStripePriceEnvName(
       monthly: "STRIPE_STARTER_MONTHLY_PRICE_ID",
       annual: "STRIPE_STARTER_ANNUAL_PRICE_ID",
     },
-    scale: {
-      monthly: "STRIPE_SCALE_MONTHLY_PRICE_ID",
-      annual: "STRIPE_SCALE_ANNUAL_PRICE_ID",
+    team: {
+      monthly: "STRIPE_TEAM_MONTHLY_PRICE_ID",
+      annual: "STRIPE_TEAM_ANNUAL_PRICE_ID",
     },
     enterprise: {
       monthly: "STRIPE_ENTERPRISE_MONTHLY_PRICE_ID",
@@ -250,6 +256,12 @@ function getPlanStripePriceEnvName(
   } satisfies Record<PricingPlanId, Record<PricingInterval, string>>
 
   return envNames[planId][interval]
+}
+
+function getLegacyScaleStripePriceEnvName(interval: PricingInterval) {
+  return interval === "monthly"
+    ? "STRIPE_SCALE_MONTHLY_PRICE_ID"
+    : "STRIPE_SCALE_ANNUAL_PRICE_ID"
 }
 
 function getPricingCurrency() {

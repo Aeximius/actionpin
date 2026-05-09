@@ -16,6 +16,7 @@ import type { WorkflowFinding } from "@workspace/types"
 import { Button } from "@workspace/ui/components/button"
 
 import { DataTable } from "../components/data-table"
+import { DashboardContentSkeleton } from "../components/loading-skeletons"
 import { MetricTile, PageHeader, SeverityBadge } from "../components/ui-blocks"
 
 const findingColumns: ColumnDef<WorkflowFinding>[] = [
@@ -77,11 +78,15 @@ export function DashboardContent() {
   }
 
   if (isPending) {
-    return <DashboardState message="Loading dashboard..." />
+    return <DashboardContentSkeleton />
   }
 
   if (isError) {
-    return <DashboardState message="Could not load dashboard data." />
+    return (
+      <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
+        Could not load dashboard data.
+      </div>
+    )
   }
 
   return (
@@ -154,13 +159,5 @@ export function DashboardContent() {
         </div>
       </section>
     </>
-  )
-}
-
-function DashboardState({ message }: { message: string }) {
-  return (
-    <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
-      {message}
-    </div>
   )
 }

@@ -8,6 +8,13 @@ import { PageHeader } from "../components/ui-blocks"
 import { queueManualOrganizationScan } from "../lib/data-access"
 import { requireWorkspaceSession } from "../lib/server-session"
 import { RepositoriesTable } from "./repositories-table"
+import { buildNoIndexMetadata } from "../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Repositories",
+  description:
+    "Review connected repositories, workflow inventory, scan status, and GitHub Actions security coverage in action pin.",
+})
 
 export default async function RepositoriesPage() {
   await requireWorkspaceSession("/repositories")
@@ -26,7 +33,7 @@ export default async function RepositoriesPage() {
     <AppShell>
       <PageHeader
         title="Connected repositories"
-        description="Scan status, workflow inventory, private repo eligibility, and open findings by repository."
+        description="Review scan status, workflow inventory, private repository eligibility, and open GitHub Actions findings by repository."
         action={
           <form action={runScanAction}>
             <Button

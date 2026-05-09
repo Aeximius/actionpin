@@ -4,7 +4,8 @@ import { betterAuth } from "better-auth"
 import { emailOTP } from "better-auth/plugins"
 import { drizzle } from "drizzle-orm/node-postgres"
 import { Pool } from "pg"
-import { Resend } from "resend"
+
+import { getEmailFrom, hasResendApiKey, sendEmail } from "./resend"
 
 type SocialProviderConfig = {
   clientId: string
@@ -80,7 +81,10 @@ function getSocialProviders(baseUrl: string) {
     google?: SocialProviderConfig
   } = {}
 
-  if (process.env.GITHUB_OAUTH_CLIENT_ID && process.env.GITHUB_OAUTH_CLIENT_SECRET) {
+  if (
+    process.env.GITHUB_OAUTH_CLIENT_ID &&
+    process.env.GITHUB_OAUTH_CLIENT_SECRET
+  ) {
     providers.github = {
       clientId: process.env.GITHUB_OAUTH_CLIENT_ID,
       clientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET,
@@ -110,30 +114,30 @@ async function sendOtpEmail({
   otp: string
   type: string
 }) {
-  const resendApiKey = process.env.RESEND_API_KEY
-  const emailFrom = process.env.EMAIL_FROM ?? "updates@actionpin.dev"
-
-  if (!resendApiKey) {
+  if (!hasResendApiKey()) {
     if (process.env.NODE_ENV === "production") {
-      throw new Error("RESEND_API_KEY is required to send authentication OTP email")
+      throw new Error(
+        "RESEND_API_KEY is required to send authentication OTP email"
+      )
     }
 
-    console.info(`ActionPin ${type} OTP for ${email}: ${otp}`)
+    console.info(`action pin ${type} OTP for ${email}: ${otp}`)
     return
   }
 
-  const resend = new Resend(resendApiKey)
   const subject =
-    type === "sign-in" ? "Your ActionPin sign-in code" : "Your ActionPin verification code"
+    type === "sign-in"
+      ? "Your action pin sign-in code"
+      : "Your action pin verification code"
 
-  await resend.emails.send({
-    from: emailFrom,
+  await sendEmail({
+    from: getEmailFrom(),
     to: email,
     subject,
-    text: `Your ActionPin code is ${otp}. It expires in 5 minutes.`,
+    text: `Your action pin code is ${otp}. It expires in 5 minutes.`,
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #20241f;">
-        <p>Your ActionPin code is:</p>
+        <p>Your action pin code is:</p>
         <p style="font-size: 28px; font-weight: 700; letter-spacing: 4px;">${otp}</p>
         <p>This code expires in 5 minutes. If you did not request it, you can ignore this email.</p>
       </div>

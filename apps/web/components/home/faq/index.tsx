@@ -12,40 +12,40 @@ import { motion } from "motion/react";
 
 const FAQ_DATA = [
   {
-    question: "What services do you offer?",
+    question: "What does action pin scan in GitHub Actions?",
     answer:
-      "We offer a wide range of services including web development, app development, UI/UX design, and digital marketing tailored to help your business grow and scale effectively.",
+      "action pin scans workflow YAML for high-signal GitHub Actions risks such as unpinned third-party actions, overbroad GITHUB_TOKEN permissions, risky pull_request_target usage, unsafe shell interpolation, secret exposure patterns, and other workflow hardening issues.",
   },
   {
-    question: "What industries do you work with?",
+    question: "Who is action pin for?",
     answer:
-      "We work with startups, e-commerce brands, tech companies, real estate, healthcare, creators, and corporate clients. If you have a business, we can design for it.",
+      "action pin is built for small engineering teams, founder-led SaaS companies, fractional CTOs, and platform owners who use GitHub Actions for CI, releases, deploys, or repository automation and want safer workflows without heavy security tooling.",
   },
   {
-    question: "How long does a typical project take?",
+    question: "Can action pin open remediation pull requests?",
     answer:
-      "Project timelines typically range from 4–8 weeks depending on complexity, features, and feedback cycles. We prioritize both speed and quality to ensure exceptional results.",
+      "Yes. For deterministic fixes such as pinning third-party actions to full commit SHAs or adding explicit workflow permissions, action pin can open reviewable fix PRs so engineers can inspect and merge changes safely.",
   },
   {
-    question: "Do you offer custom designs or use templates?",
+    question: "How is this different from GitHub built-ins or broader CI/CD security tools?",
     answer:
-      "Every brand is unique, which is why we primarily design custom experiences tailored to your goals, audience, and identity — ensuring your website stands out.",
+      "action pin is intentionally narrower. It focuses on GitHub Actions hardening for small teams, with clear explanations, reviewable fixes, and GitHub-native PR guardrails rather than a broader enterprise security platform rollout.",
   },
   {
-    question: "How much do your services cost?",
+    question: "Do you support private repositories?",
     answer:
-      "Pricing varies based on scope and requirements, but we focus on delivering measurable value. After understanding your needs, we provide transparent, tailored proposals.",
+      "Yes. The free plan is for one public repository, and paid plans cover private repositories, recurring scans, and pull request guardrails.",
   },
   {
-    question: "Can I request revisions?",
+    question: "What happens after installation?",
     answer:
-      "Yes — we include revision rounds in every project to ensure the final product meets your expectations. Our goal is your complete satisfaction.",
+      "After installation, action pin syncs the selected repositories, discovers workflow files, runs initial scans, and gives your team a workspace for findings, policies, remediation PRs, and ongoing scan activity.",
   },
 ];
 
 export default function Faq() {
   return (
-    <section>
+    <section id="faq" className="scroll-mt-16">
       <div className="overflow-hidden">
         <div className="max-w-7xl mx-auto px-4">
           <div className="border-x border-border py-4 sm:py-10 lg:py-20 px-8 lg:px-12 flex flex-col lg:flex-row lg:gap-20 xl:gap-48 gap-8">

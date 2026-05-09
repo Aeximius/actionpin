@@ -12,6 +12,13 @@ import {
 } from "../../lib/data-access"
 import { requireWorkspaceSession } from "../../lib/server-session"
 import { RepositoryFindingsTable } from "./repository-findings-table"
+import { buildNoIndexMetadata } from "../../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Repository Detail",
+  description:
+    "Inspect workflow coverage, scan history, open findings, and auto-fix eligibility for a connected repository in action pin.",
+})
 
 function formatScanTime(value: Date | null) {
   return value ? value.toISOString() : "Not completed"

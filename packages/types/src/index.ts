@@ -1,8 +1,18 @@
 import { z } from "zod"
 
 export const severitySchema = z.enum(["low", "medium", "high", "critical"])
-export const findingStatusSchema = z.enum(["open", "fixed", "muted", "obsolete"])
-export const billingPlanSchema = z.enum(["free", "starter", "team"])
+export const findingStatusSchema = z.enum([
+  "open",
+  "fixed",
+  "muted",
+  "obsolete",
+])
+export const billingPlanSchema = z.enum([
+  "free",
+  "starter",
+  "team",
+  "enterprise",
+])
 export const billingStatusSchema = z.enum([
   "none",
   "trialing",
@@ -179,28 +189,33 @@ export function resolveRulePolicy({
 }
 
 export const orgPolicySchema: z.ZodType<OrgPolicy> = z.object({
-  rules: z.record(ruleKeySchema, z.object({
-    enabled: z.boolean(),
-    severity: severitySchema,
-    mode: policyModeSchema,
-    autofixEnabled: z.boolean(),
-  })) as z.ZodType<OrgPolicyRules>,
-  digestRecipients: z.array(z.string().email()),
-})
-
-export const repoPolicyOverrideSchema: z.ZodType<RepoPolicyOverride> = z.object({
   rules: z.record(
     ruleKeySchema,
     z.object({
-      enabled: z.boolean().optional(),
-      severity: severitySchema.optional(),
-      mode: policyModeSchema.optional(),
-      autofixEnabled: z.boolean().optional(),
+      enabled: z.boolean(),
+      severity: severitySchema,
+      mode: policyModeSchema,
+      autofixEnabled: z.boolean(),
     })
-  ) as z.ZodType<Partial<Record<RuleKey, Partial<RulePolicy>>>>,
-  mutedFingerprints: z.array(z.string()),
-  mutedWorkflowPaths: z.array(z.string()),
+  ) as z.ZodType<OrgPolicyRules>,
+  digestRecipients: z.array(z.string().email()),
 })
+
+export const repoPolicyOverrideSchema: z.ZodType<RepoPolicyOverride> = z.object(
+  {
+    rules: z.record(
+      ruleKeySchema,
+      z.object({
+        enabled: z.boolean().optional(),
+        severity: severitySchema.optional(),
+        mode: policyModeSchema.optional(),
+        autofixEnabled: z.boolean().optional(),
+      })
+    ) as z.ZodType<Partial<Record<RuleKey, Partial<RulePolicy>>>>,
+    mutedFingerprints: z.array(z.string()),
+    mutedWorkflowPaths: z.array(z.string()),
+  }
+)
 
 export const aiFindingExplainerSchema = z.object({
   riskSummary: z.string().min(1),
@@ -228,13 +243,15 @@ export const aiPrReviewSummarySchema = z.object({
 
 export const aiWeeklyDigestSummarySchema = z.object({
   executiveSummary: z.string().min(1),
-  topPriorities: z.array(z.object({
-    title: z.string().min(1),
-    repository: z.string().min(1),
-    severity: severitySchema,
-    reason: z.string().min(1),
-    actionType: z.enum(["quick_win", "manual_review", "regression"]),
-  })),
+  topPriorities: z.array(
+    z.object({
+      title: z.string().min(1),
+      repository: z.string().min(1),
+      severity: severitySchema,
+      reason: z.string().min(1),
+      actionType: z.enum(["quick_win", "manual_review", "regression"]),
+    })
+  ),
   quickWins: z.array(z.string()),
   manualReviewItems: z.array(z.string()),
   regressions: z.array(z.string()),
@@ -242,20 +259,24 @@ export const aiWeeklyDigestSummarySchema = z.object({
 
 export const aiPolicyRecommendationSchema = z.object({
   summary: z.string().min(1),
-  recommendations: z.array(z.object({
-    ruleKey: ruleKeySchema,
-    suggestedSeverity: severitySchema,
-    suggestedMode: policyModeSchema,
-    rationale: z.string().min(1),
-    rolloutNote: z.string().min(1),
-  })),
+  recommendations: z.array(
+    z.object({
+      ruleKey: ruleKeySchema,
+      suggestedSeverity: severitySchema,
+      suggestedMode: policyModeSchema,
+      rationale: z.string().min(1),
+      rolloutNote: z.string().min(1),
+    })
+  ),
 })
 
 export type AiFindingExplainer = z.infer<typeof aiFindingExplainerSchema>
 export type AiRemediationPlan = z.infer<typeof aiRemediationPlanSchema>
 export type AiPrReviewSummary = z.infer<typeof aiPrReviewSummarySchema>
 export type AiWeeklyDigestSummary = z.infer<typeof aiWeeklyDigestSummarySchema>
-export type AiPolicyRecommendation = z.infer<typeof aiPolicyRecommendationSchema>
+export type AiPolicyRecommendation = z.infer<
+  typeof aiPolicyRecommendationSchema
+>
 
 export interface AiArtifactView {
   status: AiArtifactStatus | "unavailable"
@@ -263,6 +284,200 @@ export interface AiArtifactView {
   contentMarkdown: string | null
   availabilityReason: AiAvailabilityReason
   generatedAt: string | null
+}
+
+export type PlanLimits = {
+  publicRepoLimit: number | null
+  privateRepoLimit: number | null
+  aiEnabled: boolean
+  fixPrEnabled: boolean
+  prGuardrailsEnabled: boolean
+}
+
+export type RepositoryPlanUsage = {
+  publicRepoCount: number
+  privateRepoCount: number
+}
+
+export type RepositoryPlanEligibility = {
+  allowed: boolean
+  reason:
+    | "allowed"
+    | "paid_plan_required"
+    | "public_repo_limit_exceeded"
+    | "private_repo_limit_exceeded"
+}
+
+export type PlanRepositorySelection<TRepository> = {
+  eligibleRepositories: TRepository[]
+  ineligibleRepositories: Array<{
+    repository: TRepository
+    reason: Exclude<RepositoryPlanEligibility["reason"], "allowed">
+  }>
+  usage: RepositoryPlanUsage
+}
+
+export const planLimits = {
+  free: {
+    publicRepoLimit: 1,
+    privateRepoLimit: 0,
+    aiEnabled: false,
+    fixPrEnabled: false,
+    prGuardrailsEnabled: false,
+  },
+  starter: {
+    publicRepoLimit: null,
+    privateRepoLimit: 3,
+    aiEnabled: true,
+    fixPrEnabled: true,
+    prGuardrailsEnabled: true,
+  },
+  team: {
+    publicRepoLimit: null,
+    privateRepoLimit: 10,
+    aiEnabled: true,
+    fixPrEnabled: true,
+    prGuardrailsEnabled: true,
+  },
+  enterprise: {
+    publicRepoLimit: null,
+    privateRepoLimit: null,
+    aiEnabled: true,
+    fixPrEnabled: true,
+    prGuardrailsEnabled: true,
+  },
+} satisfies Record<BillingPlan, PlanLimits>
+
+export function hasPaidPlanAccess({
+  plan,
+  billingStatus,
+}: {
+  plan: BillingPlan
+  billingStatus: BillingStatus
+}) {
+  if (plan === "free") {
+    return false
+  }
+
+  return ["active", "trialing"].includes(billingStatus)
+}
+
+export function evaluateRepositoryPlanEligibility({
+  plan,
+  billingStatus,
+  isPrivate,
+  usage,
+}: {
+  plan: BillingPlan
+  billingStatus: BillingStatus
+  isPrivate: boolean
+  usage: RepositoryPlanUsage
+}): RepositoryPlanEligibility {
+  const effectivePlan =
+    plan !== "free" && !hasPaidPlanAccess({ plan, billingStatus })
+      ? "free"
+      : plan
+  const limits = planLimits[effectivePlan]
+
+  if (isPrivate && !hasPaidPlanAccess({ plan, billingStatus })) {
+    return { allowed: false, reason: "paid_plan_required" }
+  }
+
+  if (
+    isPrivate &&
+    limits.privateRepoLimit !== null &&
+    usage.privateRepoCount > limits.privateRepoLimit
+  ) {
+    return { allowed: false, reason: "private_repo_limit_exceeded" }
+  }
+
+  if (
+    !isPrivate &&
+    limits.publicRepoLimit !== null &&
+    usage.publicRepoCount > limits.publicRepoLimit
+  ) {
+    return { allowed: false, reason: "public_repo_limit_exceeded" }
+  }
+
+  return { allowed: true, reason: "allowed" }
+}
+
+export function selectPlanEligibleRepositories<
+  TRepository extends { isPrivate: boolean },
+>({
+  plan,
+  billingStatus,
+  repositories,
+}: {
+  plan: BillingPlan
+  billingStatus: BillingStatus
+  repositories: TRepository[]
+}): PlanRepositorySelection<TRepository> {
+  const usage: RepositoryPlanUsage = {
+    publicRepoCount: 0,
+    privateRepoCount: 0,
+  }
+  const eligibleRepositories: TRepository[] = []
+  const ineligibleRepositories: PlanRepositorySelection<TRepository>["ineligibleRepositories"] =
+    []
+
+  for (const repository of repositories) {
+    const nextUsage = {
+      publicRepoCount: usage.publicRepoCount + (repository.isPrivate ? 0 : 1),
+      privateRepoCount: usage.privateRepoCount + (repository.isPrivate ? 1 : 0),
+    }
+    const eligibility = evaluateRepositoryPlanEligibility({
+      plan,
+      billingStatus,
+      isPrivate: repository.isPrivate,
+      usage: nextUsage,
+    })
+
+    if (eligibility.allowed) {
+      usage.publicRepoCount = nextUsage.publicRepoCount
+      usage.privateRepoCount = nextUsage.privateRepoCount
+      eligibleRepositories.push(repository)
+    } else {
+      ineligibleRepositories.push({
+        repository,
+        reason: eligibility.reason as Exclude<
+          RepositoryPlanEligibility["reason"],
+          "allowed"
+        >,
+      })
+    }
+  }
+
+  return {
+    eligibleRepositories,
+    ineligibleRepositories,
+    usage,
+  }
+}
+
+export function isFeatureEnabledForPlan({
+  plan,
+  billingStatus,
+  feature,
+}: {
+  plan: BillingPlan
+  billingStatus: BillingStatus
+  feature: keyof Pick<
+    PlanLimits,
+    "aiEnabled" | "fixPrEnabled" | "prGuardrailsEnabled"
+  >
+}) {
+  const limits = planLimits[plan]
+
+  if (!limits[feature]) {
+    return false
+  }
+
+  if (plan === "free") {
+    return true
+  }
+
+  return hasPaidPlanAccess({ plan, billingStatus })
 }
 
 export interface AiAvailability {
@@ -298,7 +513,7 @@ export interface RepositorySummary {
   riskScore: number
   workflowCount: number
   openFindings: number
-  scanStatus: "queued" | "running" | "succeeded" | "failed"
+  scanStatus: "queued" | "running" | "succeeded" | "failed" | "skipped"
   lastScannedAt: string | null
 }
 

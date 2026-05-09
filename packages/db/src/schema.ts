@@ -23,7 +23,12 @@ export const installationStatusEnum = pgEnum("installation_status", [
   "deleted",
   "suspended",
 ])
-export const planEnum = pgEnum("plan", ["free", "starter", "team"])
+export const planEnum = pgEnum("plan", [
+  "free",
+  "starter",
+  "team",
+  "enterprise",
+])
 export const billingStatusEnum = pgEnum("billing_status", [
   "none",
   "trialing",
@@ -44,6 +49,7 @@ export const scanStatusEnum = pgEnum("scan_status", [
   "running",
   "succeeded",
   "failed",
+  "skipped",
 ])
 export const severityEnum = pgEnum("severity", [
   "low",
@@ -78,8 +84,12 @@ export const aiArtifactStatusEnum = pgEnum("ai_artifact_status", [
 ])
 
 const timestamps = {
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 }
 
 export const authUsers = pgTable("auth_users", {
@@ -88,8 +98,12 @@ export const authUsers = pgTable("auth_users", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 })
 
 export const authSessions = pgTable(
@@ -98,8 +112,12 @@ export const authSessions = pgTable(
     id: text("id").primaryKey(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     token: text("token").notNull().unique(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
     userId: text("user_id")
@@ -129,8 +147,12 @@ export const authAccounts = pgTable(
     }),
     scope: text("scope"),
     password: text("password"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (table) => [index("auth_accounts_user_id_idx").on(table.userId)]
 )
@@ -142,8 +164,12 @@ export const authVerifications = pgTable(
     identifier: text("identifier").notNull(),
     value: text("value").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (table) => [index("auth_verifications_identifier_idx").on(table.identifier)]
 )
@@ -156,7 +182,9 @@ export const authSchema = {
 }
 
 export const users = pgTable("users", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  id: uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
   githubUserId: bigint("github_user_id", { mode: "number" }).notNull().unique(),
   email: text("email").notNull(),
   name: text("name").notNull(),
@@ -167,22 +195,38 @@ export const users = pgTable("users", {
 export const organizations = pgTable(
   "organizations",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     githubAccountId: bigint("github_account_id", { mode: "number" }).notNull(),
     githubLogin: text("github_login").notNull(),
     displayName: text("display_name").notNull(),
     plan: planEnum("plan").notNull().default("free"),
-    billingStatus: billingStatusEnum("billing_status").notNull().default("none"),
-    aiPrivateRepoOptIn: boolean("ai_private_repo_opt_in").notNull().default(false),
+    billingStatus: billingStatusEnum("billing_status")
+      .notNull()
+      .default("none"),
+    aiPrivateRepoOptIn: boolean("ai_private_repo_opt_in")
+      .notNull()
+      .default(false),
     ...timestamps,
   },
-  (table) => [uniqueIndex("organizations_github_account_id_idx").on(table.githubAccountId)]
+  (table) => [
+    uniqueIndex("organizations_github_account_id_idx").on(
+      table.githubAccountId
+    ),
+  ]
 )
 
 export const organizationMemberships = pgTable("organization_memberships", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
-  userId: uuid("user_id").notNull().references(() => users.id),
+  id: uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
   role: membershipRoleEnum("role").notNull(),
   ...timestamps,
 })
@@ -190,9 +234,15 @@ export const organizationMemberships = pgTable("organization_memberships", {
 export const installations = pgTable(
   "installations",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
-    githubInstallationId: bigint("github_installation_id", { mode: "number" }).notNull(),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    githubInstallationId: bigint("github_installation_id", {
+      mode: "number",
+    }).notNull(),
     githubAccountType: text("github_account_type").notNull(),
     status: installationStatusEnum("status").notNull().default("active"),
     installedAt: timestamp("installed_at", { withTimezone: true }).notNull(),
@@ -209,9 +259,15 @@ export const installations = pgTable(
 export const repositories = pgTable(
   "repositories",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
-    installationId: uuid("installation_id").notNull().references(() => installations.id),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    installationId: uuid("installation_id")
+      .notNull()
+      .references(() => installations.id),
     githubRepoId: bigint("github_repo_id", { mode: "number" }).notNull(),
     ownerLogin: text("owner_login").notNull(),
     name: text("name").notNull(),
@@ -220,6 +276,7 @@ export const repositories = pgTable(
     isPrivate: boolean("is_private").notNull().default(false),
     isArchived: boolean("is_archived").notNull().default(false),
     isDisabled: boolean("is_disabled").notNull().default(false),
+    scanEnabled: boolean("scan_enabled").notNull().default(false),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     ...timestamps,
   },
@@ -231,8 +288,12 @@ export const repositories = pgTable(
 export const workflows = pgTable(
   "workflows",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => repositories.id),
     path: text("path").notNull(),
     latestBlobSha: text("latest_blob_sha"),
     latestCommitSha: text("latest_commit_sha"),
@@ -250,8 +311,12 @@ export const workflows = pgTable(
 export const scans = pgTable(
   "scans",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => repositories.id),
     triggerType: scanTriggerEnum("trigger_type").notNull(),
     status: scanStatusEnum("status").notNull().default("queued"),
     githubEventId: text("github_event_id"),
@@ -261,14 +326,23 @@ export const scans = pgTable(
     errorMessage: text("error_message"),
     ...timestamps,
   },
-  (table) => [index("scans_repository_id_created_at_idx").on(table.repositoryId, table.createdAt)]
+  (table) => [
+    index("scans_repository_id_created_at_idx").on(
+      table.repositoryId,
+      table.createdAt
+    ),
+  ]
 )
 
 export const findings = pgTable(
   "findings",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => repositories.id),
     workflowId: uuid("workflow_id").references(() => workflows.id),
     scanId: uuid("scan_id").references(() => scans.id),
     ruleKey: text("rule_key").notNull(),
@@ -283,8 +357,12 @@ export const findings = pgTable(
     lineEnd: integer("line_end"),
     autofixSupported: boolean("autofix_supported").notNull().default(false),
     autofixState: text("autofix_state"),
-    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
-    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     ...timestamps,
   },
   (table) => [
@@ -301,8 +379,12 @@ export const findings = pgTable(
 )
 
 export const fixPullRequests = pgTable("fix_pull_requests", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+  id: uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  repositoryId: uuid("repository_id")
+    .notNull()
+    .references(() => repositories.id),
   githubPrNumber: integer("github_pr_number").notNull(),
   githubPrUrl: text("github_pr_url").notNull(),
   branchName: text("branch_name").notNull(),
@@ -312,22 +394,36 @@ export const fixPullRequests = pgTable("fix_pull_requests", {
 })
 
 export const fixPullRequestFindings = pgTable("fix_pull_request_findings", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  fixPullRequestId: uuid("fix_pull_request_id").notNull().references(() => fixPullRequests.id),
-  findingId: uuid("finding_id").notNull().references(() => findings.id),
+  id: uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  fixPullRequestId: uuid("fix_pull_request_id")
+    .notNull()
+    .references(() => fixPullRequests.id),
+  findingId: uuid("finding_id")
+    .notNull()
+    .references(() => findings.id),
   ...timestamps,
 })
 
 export const orgPolicies = pgTable("org_policies", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  id: uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id),
   policyJson: jsonb("policy_json").notNull(),
   ...timestamps,
 })
 
 export const repoPolicyOverrides = pgTable("repo_policy_overrides", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  repositoryId: uuid("repository_id").notNull().references(() => repositories.id),
+  id: uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  repositoryId: uuid("repository_id")
+    .notNull()
+    .references(() => repositories.id),
   overrideJson: jsonb("override_json").notNull(),
   ...timestamps,
 })
@@ -335,8 +431,12 @@ export const repoPolicyOverrides = pgTable("repo_policy_overrides", {
 export const activityLogs = pgTable(
   "activity_logs",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
     repositoryId: uuid("repository_id").references(() => repositories.id),
     actorType: text("actor_type").notNull(),
     actorId: text("actor_id").notNull(),
@@ -355,8 +455,12 @@ export const activityLogs = pgTable(
 export const aiArtifacts = pgTable(
   "ai_artifacts",
   {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
     repositoryId: uuid("repository_id").references(() => repositories.id),
     findingId: uuid("finding_id").references(() => findings.id),
     artifactType: aiArtifactTypeEnum("artifact_type").notNull(),
@@ -384,16 +488,30 @@ export const aiArtifacts = pgTable(
   ]
 )
 
-export const subscriptions = pgTable("subscriptions", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
-  stripeCustomerId: text("stripe_customer_id").notNull(),
-  stripeSubscriptionId: text("stripe_subscription_id").notNull(),
-  plan: planEnum("plan").notNull(),
-  status: billingStatusEnum("status").notNull(),
-  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }).notNull(),
-  ...timestamps,
-})
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    stripeCustomerId: text("stripe_customer_id").notNull(),
+    stripeSubscriptionId: text("stripe_subscription_id").notNull(),
+    plan: planEnum("plan").notNull(),
+    status: billingStatusEnum("status").notNull(),
+    currentPeriodEnd: timestamp("current_period_end", {
+      withTimezone: true,
+    }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("subscriptions_stripe_subscription_id_idx").on(
+      table.stripeSubscriptionId
+    ),
+  ]
+)
 
 export const organizationsRelations = relations(organizations, ({ many }) => ({
   repositories: many(repositories),
@@ -402,16 +520,19 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
   aiArtifacts: many(aiArtifacts),
 }))
 
-export const repositoriesRelations = relations(repositories, ({ many, one }) => ({
-  organization: one(organizations, {
-    fields: [repositories.organizationId],
-    references: [organizations.id],
-  }),
-  workflows: many(workflows),
-  scans: many(scans),
-  findings: many(findings),
-  aiArtifacts: many(aiArtifacts),
-}))
+export const repositoriesRelations = relations(
+  repositories,
+  ({ many, one }) => ({
+    organization: one(organizations, {
+      fields: [repositories.organizationId],
+      references: [organizations.id],
+    }),
+    workflows: many(workflows),
+    scans: many(scans),
+    findings: many(findings),
+    aiArtifacts: many(aiArtifacts),
+  })
+)
 
 export const aiArtifactsRelations = relations(aiArtifacts, ({ one }) => ({
   organization: one(organizations, {

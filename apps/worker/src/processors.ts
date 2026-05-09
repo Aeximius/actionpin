@@ -48,10 +48,15 @@ import {
   scanWorkflow,
 } from "@workspace/rules-engine"
 import {
+  type BillingPlan,
+  type BillingStatus,
   defaultOrgPolicy,
+  hasPaidPlanAccess,
+  isFeatureEnabledForPlan,
   orgPolicySchema,
   repoPolicyOverrideSchema,
   resolveRulePolicy,
+  selectPlanEligibleRepositories,
   type WorkflowFinding,
 } from "@workspace/types"
 
@@ -77,10 +82,13 @@ export async function processInstallationSync(
   })
 
   if (!installationContext) {
-    console.warn("Skipping installation sync because installation is not in DB", {
-      githubInstallationId: payload.githubInstallationId,
-      trigger: payload.trigger,
-    })
+    console.warn(
+      "Skipping installation sync because installation is not in DB",
+      {
+        githubInstallationId: payload.githubInstallationId,
+        trigger: payload.trigger,
+      }
+    )
     return {
       synced: false,
       organizationId: payload.organizationId,
@@ -144,10 +152,44 @@ export async function processRepoScan(
   dependencies: ProcessorDependencies = {}
 ) {
   const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
-  const repositoryContext = await loadRepositoryGitHubContext(db, payload.repositoryId)
+  const repositoryContext = await loadRepositoryGitHubContext(
+    db,
+    payload.repositoryId
+  )
 
   if (!repositoryContext) {
     throw new Error(`Repository not found for scan: ${payload.repositoryId}`)
+  }
+
+  if (!isRepositoryEligibleForPlan(repositoryContext)) {
+    await db
+      .update(scans)
+      .set({
+        status: "skipped",
+        completedAt: new Date(),
+        errorMessage: "Repository is outside the current plan limits.",
+        updatedAt: sql`now()`,
+      })
+      .where(eq(scans.id, payload.scanId))
+    await db.insert(activityLogs).values({
+      organizationId: repositoryContext.organizationId,
+      repositoryId: payload.repositoryId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "scan.skipped_plan_limit",
+      metadataJson: {
+        message: `Repository scan skipped for ${repositoryContext.fullName} because it is outside the current plan limits.`,
+        scanId: payload.scanId,
+      },
+    })
+
+    return {
+      scanId: payload.scanId,
+      status: "skipped",
+      findingCount: 0,
+      findings: [],
+      aiJobs: [],
+    }
   }
 
   console.info("Starting repository scan", {
@@ -261,7 +303,8 @@ export async function processRepoScan(
       aiJobs,
     }
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : "Unknown scan error"
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown scan error"
 
     await db
       .update(scans)
@@ -299,10 +342,57 @@ export async function processPrScan(
   dependencies: ProcessorDependencies = {}
 ) {
   const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
-  const repositoryContext = await loadRepositoryGitHubContext(db, payload.repositoryId)
+  const repositoryContext = await loadRepositoryGitHubContext(
+    db,
+    payload.repositoryId
+  )
 
   if (!repositoryContext) {
-    throw new Error(`Repository not found for pull request scan: ${payload.repositoryId}`)
+    throw new Error(
+      `Repository not found for pull request scan: ${payload.repositoryId}`
+    )
+  }
+
+  if (
+    !isRepositoryEligibleForPlan(repositoryContext) ||
+    !isFeatureEnabledForPlan({
+      plan: repositoryContext.plan,
+      billingStatus: repositoryContext.billingStatus,
+      feature: "prGuardrailsEnabled",
+    })
+  ) {
+    if (payload.scanId) {
+      await db
+        .update(scans)
+        .set({
+          status: "skipped",
+          completedAt: new Date(),
+          errorMessage: "Pull request scan is outside the current plan limits.",
+          updatedAt: sql`now()`,
+        })
+        .where(eq(scans.id, payload.scanId))
+      await db.insert(activityLogs).values({
+        organizationId: repositoryContext.organizationId,
+        repositoryId: payload.repositoryId,
+        actorType: "system",
+        actorId: "worker",
+        eventType: "pr_scan.skipped_plan_limit",
+        metadataJson: {
+          message: `Pull request scan skipped for ${repositoryContext.fullName} because it is outside the current plan limits.`,
+          pullRequestNumber: payload.pullRequestNumber,
+          scanId: payload.scanId,
+        },
+      })
+    }
+
+    return {
+      pullRequestNumber: payload.pullRequestNumber,
+      changedWorkflowPaths: [],
+      conclusion: "neutral" as const,
+      findingCount: 0,
+      blockingFindingCount: 0,
+      aiReviewMarkdown: null,
+    }
   }
 
   const scanId =
@@ -368,12 +458,13 @@ export async function processPrScan(
     )
   ).flat()
   const policyContext = await loadPolicyContext(db, payload.repositoryId)
-  const policyFindings = findings.filter((finding) =>
-    resolveRulePolicy({
-      orgPolicy: policyContext.orgPolicy,
-      repoOverride: policyContext.repoOverride,
-      ruleKey: finding.ruleKey,
-    }).enabled
+  const policyFindings = findings.filter(
+    (finding) =>
+      resolveRulePolicy({
+        orgPolicy: policyContext.orgPolicy,
+        repoOverride: policyContext.repoOverride,
+        ruleKey: finding.ruleKey,
+      }).enabled
   )
   const blockingFindings = policyFindings.filter(
     (finding) =>
@@ -416,7 +507,10 @@ export async function processPrScan(
       conclusion,
     },
   })
-  const aiRepositoryContext = await loadRepositoryContext(db, payload.repositoryId)
+  const aiRepositoryContext = await loadRepositoryContext(
+    db,
+    payload.repositoryId
+  )
   const aiReview =
     aiRepositoryContext && isAiAllowed(aiRepositoryContext)
       ? await generateAndPersistArtifact({
@@ -465,10 +559,39 @@ export async function processFixPrCreate(
   dependencies: ProcessorDependencies = {}
 ) {
   const { db, githubAppConfig } = requireDbAndGitHubConfig(dependencies)
-  const repositoryContext = await loadRepositoryGitHubContext(db, payload.repositoryId)
+  const repositoryContext = await loadRepositoryGitHubContext(
+    db,
+    payload.repositoryId
+  )
 
   if (!repositoryContext) {
     throw new Error(`Repository not found for fix PR: ${payload.repositoryId}`)
+  }
+
+  if (
+    !isRepositoryEligibleForPlan(repositoryContext) ||
+    !isFeatureEnabledForPlan({
+      plan: repositoryContext.plan,
+      billingStatus: repositoryContext.billingStatus,
+      feature: "fixPrEnabled",
+    })
+  ) {
+    await db.insert(activityLogs).values({
+      organizationId: repositoryContext.organizationId,
+      repositoryId: payload.repositoryId,
+      actorType: "system",
+      actorId: "worker",
+      eventType: "fix_pr.skipped_plan_limit",
+      metadataJson: {
+        message: `Remediation PR skipped for ${repositoryContext.fullName} because it is outside the current plan limits.`,
+        findingCount: payload.findingIds.length,
+      },
+    })
+
+    return {
+      created: false,
+      reason: "plan_limit",
+    }
   }
 
   const requestedFindings = await loadFixableFindings({
@@ -508,7 +631,9 @@ export async function processFixPrCreate(
     sha: baseRef.object.sha,
   })
 
-  for (const [path, findingsForPath] of groupFindingsByPath(requestedFindings)) {
+  for (const [path, findingsForPath] of groupFindingsByPath(
+    requestedFindings
+  )) {
     const currentFile = await fetchWorkflowFile({
       installationOctokit,
       repository: repositoryContext,
@@ -530,7 +655,8 @@ export async function processFixPrCreate(
       content: currentFile.content,
     }).filter((finding) =>
       findingsForPath.some(
-        (requestedFinding) => requestedFinding.fingerprint === finding.fingerprint
+        (requestedFinding) =>
+          requestedFinding.fingerprint === finding.fingerprint
       )
     )
 
@@ -692,7 +818,12 @@ export async function processDigestWeekly(
   return {
     organizationId: payload.organizationId,
     sent: true,
-    sections: ["posture changes", "new findings", "resolved findings", "fix opportunities"],
+    sections: [
+      "posture changes",
+      "new findings",
+      "resolved findings",
+      "fix opportunities",
+    ],
     aiDigestMarkdown: aiDigest?.contentMarkdown ?? null,
   }
 }
@@ -701,6 +832,20 @@ export async function processAiGenerate(
   payload: AiGeneratePayload,
   dependencies: ProcessorDependencies = {}
 ) {
+  if (payload.repositoryId && dependencies.db) {
+    const repositoryContext = await loadRepositoryContext(
+      dependencies.db,
+      payload.repositoryId
+    )
+
+    if (!repositoryContext || !isAiAllowed(repositoryContext)) {
+      return {
+        skipped: true,
+        reason: "ai_not_allowed",
+      }
+    }
+  }
+
   return generateAndPersistArtifact({
     db: dependencies.db,
     organizationId: payload.organizationId,
@@ -716,6 +861,8 @@ type InstallationContext = {
   organizationId: string
   installationId: string
   githubInstallationId: number
+  plan: BillingPlan
+  billingStatus: BillingStatus
 }
 
 type RepositoryGitHubContext = {
@@ -727,11 +874,23 @@ type RepositoryGitHubContext = {
   name: string
   fullName: string
   defaultBranch: string
+  isPrivate: boolean
+  scanEnabled: boolean
+  plan: BillingPlan
+  billingStatus: BillingStatus
 }
 
 type SyncedRepository = {
   id: string
+  organizationId: string
   installationId: string
+  githubInstallationId: number
+  ownerLogin: string
+  name: string
+  isPrivate: boolean
+  fullName: string
+  defaultBranch: string
+  scanEnabled: boolean
   headSha?: string
 }
 
@@ -754,11 +913,15 @@ function requireDbAndGitHubConfig(dependencies: ProcessorDependencies): {
   githubAppConfig: GitHubAppConfig
 } {
   if (!dependencies.db) {
-    throw new Error("Database dependency is required for GitHub-backed processing")
+    throw new Error(
+      "Database dependency is required for GitHub-backed processing"
+    )
   }
 
   if (!dependencies.githubAppConfig) {
-    throw new Error("GitHub App config is required for GitHub-backed processing")
+    throw new Error(
+      "GitHub App config is required for GitHub-backed processing"
+    )
   }
 
   return {
@@ -781,8 +944,14 @@ async function loadInstallationContext({
       organizationId: installations.organizationId,
       installationId: installations.id,
       githubInstallationId: installations.githubInstallationId,
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
     })
     .from(installations)
+    .innerJoin(
+      organizations,
+      eq(installations.organizationId, organizations.id)
+    )
     .where(eq(installations.githubInstallationId, githubInstallationId))
     .limit(1)
 
@@ -799,8 +968,14 @@ async function loadInstallationContext({
       organizationId: installations.organizationId,
       installationId: installations.id,
       githubInstallationId: installations.githubInstallationId,
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
     })
     .from(installations)
+    .innerJoin(
+      organizations,
+      eq(installations.organizationId, organizations.id)
+    )
     .where(eq(installations.id, installationId))
     .limit(1)
 
@@ -854,39 +1029,70 @@ async function syncInstallationRepositories({
           updatedAt: sql`now()`,
         },
       })
-      .returning({ id: repositories.id, installationId: repositories.installationId })
+      .returning({
+        id: repositories.id,
+        installationId: repositories.installationId,
+        ownerLogin: repositories.ownerLogin,
+        name: repositories.name,
+        isPrivate: repositories.isPrivate,
+        fullName: repositories.fullName,
+        defaultBranch: repositories.defaultBranch,
+        scanEnabled: repositories.scanEnabled,
+      })
 
     if (!repositoryRow || repository.archived || repository.disabled) {
       continue
     }
 
-    try {
-      await syncRepositoryWorkflows({
-        db,
-        installationOctokit,
-        repository: {
-          id: repositoryRow.id,
-          organizationId: installationContext.organizationId,
-          installationId: repositoryRow.installationId,
-          githubInstallationId: installationContext.githubInstallationId,
-          ownerLogin: repository.owner.login,
-          name: repository.name,
-          fullName: repository.full_name,
-          defaultBranch: repository.default_branch,
-        },
-      })
-    } catch (error) {
-      console.warn("Workflow discovery failed during installation sync", {
-        repository: repository.full_name,
-        error: error instanceof Error ? error.message : "Unknown error",
-      })
-    }
-
     syncedRepositories.push({
       id: repositoryRow.id,
+      organizationId: installationContext.organizationId,
       installationId: repositoryRow.installationId,
+      githubInstallationId: installationContext.githubInstallationId,
+      ownerLogin: repositoryRow.ownerLogin,
+      name: repositoryRow.name,
+      isPrivate: repositoryRow.isPrivate,
+      fullName: repositoryRow.fullName,
+      defaultBranch: repositoryRow.defaultBranch,
+      scanEnabled: repositoryRow.scanEnabled,
     })
   }
+
+  const planSelection = selectPlanEligibleRepositories({
+    plan: installationContext.plan,
+    billingStatus: installationContext.billingStatus,
+    repositories: [...syncedRepositories].sort((left, right) =>
+      left.fullName.localeCompare(right.fullName)
+    ),
+  })
+  await updateRepositoryScanEntitlements({
+    db,
+    organizationId: installationContext.organizationId,
+    activeRepositoryIds: syncedRepositories.map((repository) => repository.id),
+    eligibleRepositoryIds: planSelection.eligibleRepositories.map(
+      (repository) => repository.id
+    ),
+  })
+  await Promise.all(
+    planSelection.eligibleRepositories.map(async (repository) => {
+      try {
+        await syncRepositoryWorkflows({
+          db,
+          installationOctokit,
+          repository: {
+            ...repository,
+            plan: installationContext.plan,
+            billingStatus: installationContext.billingStatus,
+          },
+        })
+      } catch (error) {
+        console.warn("Workflow discovery failed during installation sync", {
+          repository: repository.fullName,
+          error: error instanceof Error ? error.message : "Unknown error",
+        })
+      }
+    })
+  )
 
   return syncedRepositories
 }
@@ -908,15 +1114,29 @@ async function createQueuedScans({
     triggerType === "installation"
       ? await filterRepositoriesWithoutInstallationScan(db, repositoryRows)
       : repositoryRows
+  const orderedRepositoriesToQueue = [...repositoriesToQueue].sort(
+    (left, right) => left.fullName.localeCompare(right.fullName)
+  )
+  const organizationContext = await loadRepositorySelectionContext(
+    db,
+    orderedRepositoriesToQueue
+  )
+  const planEligibleRepositories = organizationContext
+    ? selectPlanEligibleRepositories({
+        plan: organizationContext.plan,
+        billingStatus: organizationContext.billingStatus,
+        repositories: orderedRepositoriesToQueue,
+      }).eligibleRepositories
+    : []
 
-  if (repositoriesToQueue.length === 0) {
+  if (planEligibleRepositories.length === 0) {
     return []
   }
 
   const scanRows = await db
     .insert(scans)
     .values(
-      repositoriesToQueue.map((repository) => ({
+      planEligibleRepositories.map((repository) => ({
         repositoryId: repository.id,
         triggerType,
         status: "queued" as const,
@@ -933,8 +1153,9 @@ async function createQueuedScans({
   return scanRows.map((scan) => ({
     ...scan,
     installationId:
-      repositoriesToQueue.find((repository) => repository.id === scan.repositoryId)
-        ?.installationId ?? "",
+      planEligibleRepositories.find(
+        (repository) => repository.id === scan.repositoryId
+      )?.installationId ?? "",
   }))
 }
 
@@ -963,6 +1184,63 @@ async function filterRepositoriesWithoutInstallationScan(
   )
 }
 
+async function loadRepositorySelectionContext(
+  db: AppDb,
+  repositoryRows: SyncedRepository[]
+): Promise<{ plan: BillingPlan; billingStatus: BillingStatus } | null> {
+  const firstRepository = repositoryRows[0]
+
+  if (!firstRepository) {
+    return null
+  }
+
+  const [organization] = await db
+    .select({
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
+    })
+    .from(repositories)
+    .innerJoin(organizations, eq(repositories.organizationId, organizations.id))
+    .where(eq(repositories.id, firstRepository.id))
+    .limit(1)
+
+  return organization ?? null
+}
+
+async function updateRepositoryScanEntitlements({
+  db,
+  organizationId,
+  activeRepositoryIds,
+  eligibleRepositoryIds,
+}: {
+  db: AppDb
+  organizationId: string
+  activeRepositoryIds: string[]
+  eligibleRepositoryIds: string[]
+}) {
+  if (activeRepositoryIds.length === 0) {
+    return
+  }
+
+  const eligibleRepositoryIdSet = new Set(eligibleRepositoryIds)
+  await Promise.all(
+    activeRepositoryIds.map((repositoryId) =>
+      db
+        .update(repositories)
+        .set({
+          scanEnabled: eligibleRepositoryIdSet.has(repositoryId),
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(
+            eq(repositories.id, repositoryId),
+            eq(repositories.organizationId, organizationId)
+          )
+        )
+    )
+  )
+}
+
 async function loadRepositoryGitHubContext(
   db: AppDb,
   repositoryId: string
@@ -977,13 +1255,38 @@ async function loadRepositoryGitHubContext(
       name: repositories.name,
       fullName: repositories.fullName,
       defaultBranch: repositories.defaultBranch,
+      isPrivate: repositories.isPrivate,
+      scanEnabled: repositories.scanEnabled,
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
     })
     .from(repositories)
     .innerJoin(installations, eq(repositories.installationId, installations.id))
+    .innerJoin(organizations, eq(repositories.organizationId, organizations.id))
     .where(eq(repositories.id, repositoryId))
     .limit(1)
 
   return repository ?? null
+}
+
+function isRepositoryEligibleForPlan(
+  repositoryContext: RepositoryGitHubContext
+) {
+  if (!repositoryContext.scanEnabled) {
+    return false
+  }
+
+  if (
+    repositoryContext.isPrivate &&
+    !hasPaidPlanAccess({
+      plan: repositoryContext.plan,
+      billingStatus: repositoryContext.billingStatus,
+    })
+  ) {
+    return false
+  }
+
+  return true
 }
 
 async function syncRepositoryWorkflows({
@@ -1141,9 +1444,7 @@ async function fetchPullRequestWorkflowPaths({
     }
   )
 
-  return files
-    .map((file) => file.filename)
-    .filter(isWorkflowPath)
+  return files.map((file) => file.filename).filter(isWorkflowPath)
 }
 
 async function loadPolicyContext(db: AppDb, repositoryId: string) {
@@ -1183,7 +1484,9 @@ async function loadPolicyContext(db: AppDb, repositoryId: string) {
     : null
 
   return {
-    orgPolicy: orgPolicyResult?.success ? orgPolicyResult.data : defaultOrgPolicy,
+    orgPolicy: orgPolicyResult?.success
+      ? orgPolicyResult.data
+      : defaultOrgPolicy,
     repoOverride: repoOverrideResult?.success
       ? repoOverrideResult.data
       : undefined,
@@ -1228,7 +1531,8 @@ async function createPullRequestCheckRun({
         path: finding.filePath,
         start_line: finding.lineStart ?? 1,
         end_line: finding.lineEnd ?? finding.lineStart ?? 1,
-        annotation_level: finding.severity === "critical" ? "failure" : "warning",
+        annotation_level:
+          finding.severity === "critical" ? "failure" : "warning",
         message: finding.summary,
         title: finding.title,
       })),
@@ -1268,7 +1572,9 @@ async function persistScanFindings({
   )
 
   for (const finding of findings) {
-    const status = nextSeenFindingStatus(existingStatuses.get(finding.fingerprint))
+    const status = nextSeenFindingStatus(
+      existingStatuses.get(finding.fingerprint)
+    )
     await db
       .insert(dbFindings)
       .values({
@@ -1318,7 +1624,10 @@ async function persistScanFindings({
           eq(dbFindings.status, "open"),
           not(inArray(dbFindings.fingerprint, fingerprints))
         )
-      : and(eq(dbFindings.repositoryId, repositoryId), eq(dbFindings.status, "open"))
+      : and(
+          eq(dbFindings.repositoryId, repositoryId),
+          eq(dbFindings.status, "open")
+        )
 
   if (obsoleteCondition) {
     await db
@@ -1606,14 +1915,8 @@ interface RepositoryContext {
   repositoryFullName: string
   isPrivate: boolean
   aiPrivateRepoOptIn: boolean
-  plan: "free" | "starter" | "team"
-  billingStatus:
-    | "none"
-    | "trialing"
-    | "active"
-    | "past_due"
-    | "canceled"
-    | "inactive"
+  plan: BillingPlan
+  billingStatus: BillingStatus
 }
 
 async function loadRepositoryContext(
@@ -1718,11 +2021,15 @@ async function loadOrganizationDigestContext(
 }
 
 function getIsoWeek(date: Date) {
-  const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+  const target = new Date(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  )
   const dayNumber = target.getUTCDay() || 7
   target.setUTCDate(target.getUTCDate() + 4 - dayNumber)
   const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1))
-  const weekNumber = Math.ceil((((target.getTime() - yearStart.getTime()) / 86400000) + 1) / 7)
+  const weekNumber = Math.ceil(
+    ((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7
+  )
 
   return `${target.getUTCFullYear()}-W${String(weekNumber).padStart(2, "0")}`
 }

@@ -44,12 +44,17 @@ import {
   type AiArtifactView,
   type AiAvailability,
   type AiArtifactType,
+  type BillingPlan,
+  type BillingStatus,
   defaultOrgPolicy,
+  isFeatureEnabledForPlan,
   mvpRuleKeys,
   orgPolicySchema,
+  planLimits,
   type RuleKey,
   type RulePolicy,
   ruleKeySchema,
+  selectPlanEligibleRepositories,
 } from "@workspace/types"
 
 import {
@@ -74,14 +79,8 @@ type CurrentOrganization = {
   id: string
   githubLogin: string
   displayName: string
-  plan: "free" | "starter" | "team"
-  billingStatus:
-    | "none"
-    | "trialing"
-    | "active"
-    | "past_due"
-    | "canceled"
-    | "inactive"
+  plan: BillingPlan
+  billingStatus: BillingStatus
   aiPrivateRepoOptIn: boolean
 }
 
@@ -453,7 +452,11 @@ export async function completeGitHubInstallation({
         updatedAt: sql`now()`,
       },
     })
-    .returning({ id: organizations.id })
+    .returning({
+      id: organizations.id,
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
+    })
 
   if (!organization) {
     throw new Error("Could not create ActionPin organization")
@@ -560,31 +563,11 @@ export async function completeGitHubInstallation({
           name: repositories.name,
           fullName: repositories.fullName,
           defaultBranch: repositories.defaultBranch,
+          isPrivate: repositories.isPrivate,
+          isArchived: repositories.isArchived,
+          isDisabled: repositories.isDisabled,
+          scanEnabled: repositories.scanEnabled,
         })
-
-      if (repositoryRow && !repository.archived && !repository.disabled) {
-        try {
-          await syncRepositoryWorkflows({
-            db,
-            installationOctokit,
-            repository: {
-              id: repositoryRow.id,
-              ownerLogin: repositoryRow.ownerLogin,
-              name: repositoryRow.name,
-              fullName: repositoryRow.fullName,
-              defaultBranch: repositoryRow.defaultBranch,
-            },
-          })
-        } catch (error) {
-          console.warn(
-            "GitHub workflow discovery failed during onboarding sync",
-            {
-              repository: repository.full_name,
-              error: error instanceof Error ? error.message : "Unknown error",
-            }
-          )
-        }
-      }
 
       return repositoryRow
     })
@@ -594,10 +577,48 @@ export async function completeGitHubInstallation({
     (repository): repository is NonNullable<typeof repository> =>
       repository !== undefined
   )
+  const activeRepositoryRows = syncedRepositoryRows
+    .filter((repository) => !repository.isArchived && !repository.isDisabled)
+    .sort((left, right) => left.fullName.localeCompare(right.fullName))
+  const planSelection = selectPlanEligibleRepositories({
+    plan: organization.plan,
+    billingStatus: organization.billingStatus,
+    repositories: activeRepositoryRows,
+  })
+  await updateRepositoryScanEntitlements({
+    organizationId: organization.id,
+    activeRepositoryIds: activeRepositoryRows.map(
+      (repository) => repository.id
+    ),
+    eligibleRepositoryIds: planSelection.eligibleRepositories.map(
+      (repository) => repository.id
+    ),
+  })
 
-  if (syncedRepositoryRows.length > 0) {
-    const repositoriesToScan =
-      await filterRepositoriesWithoutInstallationScan(syncedRepositoryRows)
+  await Promise.all(
+    planSelection.eligibleRepositories.map(async (repository) => {
+      try {
+        await syncRepositoryWorkflows({
+          db,
+          installationOctokit,
+          repository,
+        })
+      } catch (error) {
+        console.warn(
+          "GitHub workflow discovery failed during onboarding sync",
+          {
+            repository: repository.fullName,
+            error: error instanceof Error ? error.message : "Unknown error",
+          }
+        )
+      }
+    })
+  )
+
+  if (planSelection.eligibleRepositories.length > 0) {
+    const repositoriesToScan = await filterRepositoriesWithoutInstallationScan(
+      planSelection.eligibleRepositories
+    )
 
     if (repositoriesToScan.length === 0) {
       await db.insert(activityLogs).values({
@@ -609,6 +630,7 @@ export async function completeGitHubInstallation({
           message: `GitHub App installation re-synced for ${accountLogin}.`,
           repositoryCount: syncedRepositoryRows.length,
           scanCount: 0,
+          skippedRepositoryCount: planSelection.ineligibleRepositories.length,
           githubInstallationId,
         },
       })
@@ -636,7 +658,7 @@ export async function completeGitHubInstallation({
 
     await enqueueRepositoryScans(
       scanRows.map((scan) => {
-        const repository = syncedRepositoryRows.find(
+        const repository = planSelection.eligibleRepositories.find(
           (candidate) => candidate.id === scan.repositoryId
         )
 
@@ -658,6 +680,8 @@ export async function completeGitHubInstallation({
     metadataJson: {
       message: `GitHub App installation synced for ${accountLogin}.`,
       repositoryCount: syncedRepositoryRows.length,
+      scanCount: planSelection.eligibleRepositories.length,
+      skippedRepositoryCount: planSelection.ineligibleRepositories.length,
       githubInstallationId,
     },
   })
@@ -802,6 +826,40 @@ async function enqueueFixPullRequest(payload: FixPrCreatePayload) {
   } finally {
     await queues.connection.quit()
   }
+}
+
+async function updateRepositoryScanEntitlements({
+  organizationId,
+  activeRepositoryIds,
+  eligibleRepositoryIds,
+}: {
+  organizationId: string
+  activeRepositoryIds: string[]
+  eligibleRepositoryIds: string[]
+}) {
+  const db = getAppDb()
+
+  if (activeRepositoryIds.length === 0) {
+    return
+  }
+
+  const eligibleRepositoryIdSet = new Set(eligibleRepositoryIds)
+  await Promise.all(
+    activeRepositoryIds.map((repositoryId) =>
+      db
+        .update(repositories)
+        .set({
+          scanEnabled: eligibleRepositoryIdSet.has(repositoryId),
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(
+            eq(repositories.id, repositoryId),
+            eq(repositories.organizationId, organizationId)
+          )
+        )
+    )
+  )
 }
 
 async function filterRepositoriesWithoutInstallationScan<
@@ -1130,8 +1188,15 @@ export async function getBillingData(userEmail: string) {
   }
 
   const repositoryRows = await getOrganizationRepositories(organization.id)
+  const activeRepositoryRows = repositoryRows.filter(
+    (repository) => !repository.isArchived && !repository.isDisabled
+  )
+  const scannedRepositoryRows = activeRepositoryRows.filter(
+    (repository) => repository.scanEnabled
+  )
   const stripeCustomerId = await getLatestStripeCustomerId(organization.id)
   const paymentHistory = await getBillingPaymentHistory(stripeCustomerId)
+  const limits = planLimits[organization.plan]
 
   return {
     plan: organization.plan,
@@ -1140,7 +1205,15 @@ export async function getBillingData(userEmail: string) {
     privateRepoCount: repositoryRows.filter(
       (repository) => repository.isPrivate
     ).length,
-    privateRepoScanningEnabled: organization.billingStatus === "active",
+    scannedRepositoryCount: scannedRepositoryRows.length,
+    scannedPrivateRepoCount: scannedRepositoryRows.filter(
+      (repository) => repository.isPrivate
+    ).length,
+    privateRepoLimit: limits.privateRepoLimit,
+    publicRepoLimit: limits.publicRepoLimit,
+    privateRepoScanningEnabled: scannedRepositoryRows.some(
+      (repository) => repository.isPrivate
+    ),
     canManageBilling: Boolean(stripeCustomerId && getStripeClient()),
     paymentHistoryAvailable: paymentHistory.isAvailable,
     paymentHistory: paymentHistory.payments,
@@ -1176,7 +1249,7 @@ export async function createBillingCheckoutUrl({
   userEmail,
 }: {
   interval: string
-  planId: string
+  planId: BillingPlan
   stripePriceId: string
   userEmail: string
 }) {
@@ -1331,6 +1404,8 @@ export async function getRepositoryDetailData(
       defaultBranch: repositories.defaultBranch,
       isPrivate: repositories.isPrivate,
       isArchived: repositories.isArchived,
+      isDisabled: repositories.isDisabled,
+      scanEnabled: repositories.scanEnabled,
     })
     .from(repositories)
     .where(
@@ -1464,6 +1539,7 @@ export async function queueManualRepositoryScan({
     .select({
       id: repositories.id,
       installationId: repositories.installationId,
+      isPrivate: repositories.isPrivate,
     })
     .from(repositories)
     .where(
@@ -1476,6 +1552,21 @@ export async function queueManualRepositoryScan({
 
   if (!repository) {
     return null
+  }
+
+  const eligibleRepositoryIds = new Set(
+    selectPlanEligibleRepositories({
+      plan: organization.plan,
+      billingStatus: organization.billingStatus,
+      repositories: await getActiveOrganizationRepositories(organization.id),
+    }).eligibleRepositories.map((eligibleRepository) => eligibleRepository.id)
+  )
+
+  if (!eligibleRepositoryIds.has(repository.id)) {
+    return {
+      queued: false as const,
+      reason: "plan_limit" as const,
+    }
   }
 
   const [scan] = await db
@@ -1501,6 +1592,7 @@ export async function queueManualRepositoryScan({
   ])
 
   return {
+    queued: true as const,
     scanId: scan.id,
   }
 }
@@ -1516,9 +1608,16 @@ export async function queueManualOrganizationScan({
     return null
   }
 
-  const repositoryRows = await getOrganizationRepositories(organization.id)
+  const repositoryRows = await getActiveOrganizationRepositories(
+    organization.id
+  )
+  const eligibleRepositoryRows = selectPlanEligibleRepositories({
+    plan: organization.plan,
+    billingStatus: organization.billingStatus,
+    repositories: repositoryRows,
+  }).eligibleRepositories
 
-  if (repositoryRows.length === 0) {
+  if (eligibleRepositoryRows.length === 0) {
     return { scanCount: 0 }
   }
 
@@ -1526,7 +1625,7 @@ export async function queueManualOrganizationScan({
   const scanRows = await db
     .insert(scans)
     .values(
-      repositoryRows.map((repository) => ({
+      eligibleRepositoryRows.map((repository) => ({
         repositoryId: repository.id,
         triggerType: "manual" as const,
         status: "queued" as const,
@@ -1537,7 +1636,7 @@ export async function queueManualOrganizationScan({
       repositoryId: scans.repositoryId,
     })
   const repositoryById = new Map(
-    repositoryRows.map((repository) => [repository.id, repository])
+    eligibleRepositoryRows.map((repository) => [repository.id, repository])
   )
 
   await enqueueRepositoryScans(
@@ -1578,6 +1677,7 @@ export async function queueFindingFixPullRequest({
         id: dbFindings.id,
         repositoryId: dbFindings.repositoryId,
         installationId: repositories.installationId,
+        isPrivate: repositories.isPrivate,
       })
       .from(dbFindings)
       .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
@@ -1596,6 +1696,28 @@ export async function queueFindingFixPullRequest({
     return null
   }
 
+  const eligibleRepositoryIds = new Set(
+    selectPlanEligibleRepositories({
+      plan: organization.plan,
+      billingStatus: organization.billingStatus,
+      repositories: await getActiveOrganizationRepositories(organization.id),
+    }).eligibleRepositories.map((repository) => repository.id)
+  )
+
+  if (
+    !eligibleRepositoryIds.has(finding.repositoryId) ||
+    !isFeatureEnabledForPlan({
+      plan: organization.plan,
+      billingStatus: organization.billingStatus,
+      feature: "fixPrEnabled",
+    })
+  ) {
+    return {
+      queued: false as const,
+      reason: "plan_limit" as const,
+    }
+  }
+
   await enqueueFixPullRequest({
     repositoryId: finding.repositoryId,
     installationId: finding.installationId,
@@ -1604,7 +1726,7 @@ export async function queueFindingFixPullRequest({
   })
 
   return {
-    queued: true,
+    queued: true as const,
   }
 }
 
@@ -1654,10 +1776,21 @@ async function getOrganizationRepositories(organizationId: string) {
       defaultBranch: repositories.defaultBranch,
       isPrivate: repositories.isPrivate,
       isArchived: repositories.isArchived,
+      isDisabled: repositories.isDisabled,
+      scanEnabled: repositories.scanEnabled,
     })
     .from(repositories)
     .where(eq(repositories.organizationId, organizationId))
     .orderBy(asc(repositories.fullName))
+}
+
+async function getActiveOrganizationRepositories(organizationId: string) {
+  const repositoryRows = await getOrganizationRepositories(organizationId)
+
+  return repositoryRows.filter(
+    (repository) =>
+      !repository.isArchived && !repository.isDisabled && repository.scanEnabled
+  )
 }
 
 async function getRepositorySummaries(organizationId: string) {

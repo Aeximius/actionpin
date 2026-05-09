@@ -7,6 +7,7 @@ import { useRepositoriesQuery } from "@/lib/api-client"
 import type { RepositorySummary } from "@workspace/types"
 
 import { DataTable } from "../components/data-table"
+import { DataTableSkeleton } from "../components/loading-skeletons"
 
 const columns: ColumnDef<RepositorySummary>[] = [
   {
@@ -49,11 +50,11 @@ export function RepositoriesTable() {
   const { data, isPending, isError } = useRepositoriesQuery()
 
   if (isPending) {
-    return <TableState message="Loading repositories..." />
+    return <DataTableSkeleton columns={5} rows={6} />
   }
 
   if (isError) {
-    return <TableState message="Could not load repositories." />
+    return <ErrorState message="Could not load repositories." />
   }
 
   return (
@@ -65,7 +66,7 @@ export function RepositoriesTable() {
   )
 }
 
-function TableState({ message }: { message: string }) {
+function ErrorState({ message }: { message: string }) {
   return (
     <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}

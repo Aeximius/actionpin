@@ -1,20 +1,27 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { logger } from "hono/logger"
+import { timingSafeEqual } from "node:crypto"
+import Stripe from "stripe"
 import { z } from "zod"
 
 import {
   parseGitHubWebhookEnvOrThrow,
   parseQueueEnvOrThrow,
+  parseStripeWebhookEnvOrThrow,
 } from "@workspace/config"
 import {
   and,
+  asc,
   createDb,
   eq,
   findings as dbFindings,
   installations,
   or,
+  organizations,
   repositories,
   scans,
+  sql,
+  subscriptions,
 } from "@workspace/db"
 import { verifyWebhookSignature } from "@workspace/github"
 import {
@@ -26,9 +33,14 @@ import {
   workflowPathChanged,
 } from "@workspace/queue"
 import {
+  type BillingPlan,
+  type BillingStatus,
   defaultOrgPolicy,
+  hasPaidPlanAccess,
+  isFeatureEnabledForPlan,
   orgPolicySchema,
   repoPolicyOverrideSchema,
+  selectPlanEligibleRepositories,
 } from "@workspace/types"
 
 import {
@@ -37,6 +49,12 @@ import {
   demoOrgSummary,
   demoRepositories,
 } from "./demo-data.js"
+import {
+  mapStripeSubscriptionStatus,
+  readCurrentPeriodEnd,
+  readStripeId,
+  readSubscriptionPlan,
+} from "./billing.js"
 
 const app = new Hono()
 
@@ -55,6 +73,184 @@ function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
     value
   )
+}
+
+function isAuthorizedInternalApiRequest(c: Context) {
+  const expectedToken = process.env.ACTIONPIN_INTERNAL_API_TOKEN
+  const authHeader = c.req.header("authorization")
+  const suppliedToken =
+    c.req.header("x-actionpin-internal-token") ??
+    (authHeader?.startsWith("Bearer ")
+      ? authHeader.slice("Bearer ".length)
+      : null)
+
+  if (!expectedToken || !suppliedToken) {
+    return false
+  }
+
+  const expectedBuffer = Buffer.from(expectedToken)
+  const suppliedBuffer = Buffer.from(suppliedToken)
+
+  if (expectedBuffer.length !== suppliedBuffer.length) {
+    return false
+  }
+
+  return timingSafeEqual(expectedBuffer, suppliedBuffer)
+}
+
+async function syncStripeSubscription({
+  db,
+  subscription,
+}: {
+  db: ReturnType<typeof getApiDb>
+  subscription: Stripe.Subscription
+}) {
+  const organizationId = subscription.metadata.organizationId
+  const plan = readSubscriptionPlan(subscription)
+  const stripeCustomerId = readStripeId(subscription.customer)
+
+  if (
+    !organizationId ||
+    !isUuid(organizationId) ||
+    !plan ||
+    !stripeCustomerId
+  ) {
+    console.warn("Skipping Stripe subscription sync with incomplete metadata", {
+      stripeSubscriptionId: subscription.id,
+      organizationId,
+      planId: subscription.metadata.planId,
+      hasCustomer: Boolean(stripeCustomerId),
+    })
+    return
+  }
+
+  const status = mapStripeSubscriptionStatus(subscription.status)
+  const currentPeriodEnd = readCurrentPeriodEnd(subscription)
+
+  await db
+    .insert(subscriptions)
+    .values({
+      organizationId,
+      stripeCustomerId,
+      stripeSubscriptionId: subscription.id,
+      plan,
+      status,
+      currentPeriodEnd,
+    })
+    .onConflictDoUpdate({
+      target: subscriptions.stripeSubscriptionId,
+      set: {
+        stripeCustomerId,
+        plan,
+        status,
+        currentPeriodEnd,
+        updatedAt: sql`now()`,
+      },
+    })
+
+  await db
+    .update(organizations)
+    .set({
+      plan,
+      billingStatus: status,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(organizations.id, organizationId))
+
+  await updateOrganizationRepositoryEntitlements({
+    db,
+    organizationId,
+    plan,
+    billingStatus: status,
+  })
+}
+
+async function updateOrganizationRepositoryEntitlements({
+  db,
+  organizationId,
+  plan,
+  billingStatus,
+}: {
+  db: ReturnType<typeof getApiDb>
+  organizationId: string
+  plan: BillingPlan
+  billingStatus: BillingStatus
+}) {
+  const repositoryRows = await db
+    .select({
+      id: repositories.id,
+      isPrivate: repositories.isPrivate,
+    })
+    .from(repositories)
+    .where(
+      and(
+        eq(repositories.organizationId, organizationId),
+        eq(repositories.isArchived, false),
+        eq(repositories.isDisabled, false)
+      )
+    )
+    .orderBy(asc(repositories.fullName))
+  const selection = selectPlanEligibleRepositories({
+    plan,
+    billingStatus,
+    repositories: repositoryRows,
+  })
+  const eligibleRepositoryIds = new Set(
+    selection.eligibleRepositories.map((repository) => repository.id)
+  )
+
+  await Promise.all(
+    repositoryRows.map((repository) =>
+      db
+        .update(repositories)
+        .set({
+          scanEnabled: eligibleRepositoryIds.has(repository.id),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(repositories.id, repository.id))
+    )
+  )
+}
+
+async function isRepositoryEligibleForPlan({
+  db,
+  repositoryId,
+}: {
+  db: ReturnType<typeof getApiDb>
+  repositoryId: string
+}) {
+  const [repository] = await db
+    .select({
+      organizationId: repositories.organizationId,
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
+      isPrivate: repositories.isPrivate,
+      scanEnabled: repositories.scanEnabled,
+    })
+    .from(repositories)
+    .innerJoin(organizations, eq(repositories.organizationId, organizations.id))
+    .where(eq(repositories.id, repositoryId))
+    .limit(1)
+
+  if (!repository) {
+    return false
+  }
+
+  if (!repository.scanEnabled) {
+    return false
+  }
+
+  if (
+    repository.isPrivate &&
+    !hasPaidPlanAccess({
+      plan: repository.plan,
+      billingStatus: repository.billingStatus,
+    })
+  ) {
+    return false
+  }
+
+  return true
 }
 
 app.use(logger())
@@ -129,8 +325,14 @@ app.post("/webhooks/github", async (c) => {
       .select({
         id: repositories.id,
         installationId: repositories.installationId,
+        plan: organizations.plan,
+        billingStatus: organizations.billingStatus,
       })
       .from(repositories)
+      .innerJoin(
+        organizations,
+        eq(repositories.organizationId, organizations.id)
+      )
       .where(eq(repositories.githubRepoId, pullRequestPayload.repository.id))
       .limit(1)
 
@@ -139,6 +341,21 @@ app.post("/webhooks/github", async (c) => {
         githubRepoId: pullRequestPayload.repository.id,
         deliveryId,
       })
+      await queues.connection.quit()
+      return c.json({ ok: true, event, deliveryId, queued: false })
+    }
+
+    if (
+      !(await isRepositoryEligibleForPlan({
+        db,
+        repositoryId: repository.id,
+      })) ||
+      !isFeatureEnabledForPlan({
+        plan: repository.plan,
+        billingStatus: repository.billingStatus,
+        feature: "prGuardrailsEnabled",
+      })
+    ) {
       await queues.connection.quit()
       return c.json({ ok: true, event, deliveryId, queued: false })
     }
@@ -179,8 +396,57 @@ app.post("/webhooks/github", async (c) => {
 })
 
 app.post("/webhooks/stripe", async (c) => {
+  const env = parseStripeWebhookEnvOrThrow()
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY)
   const payload = await c.req.text()
-  return c.json({ ok: true, received: payload.length > 0 })
+  const signature = c.req.header("stripe-signature")
+
+  if (!signature) {
+    return c.json({ error: "Missing Stripe signature" }, 400)
+  }
+
+  let event: Stripe.Event
+
+  try {
+    event = stripe.webhooks.constructEvent(
+      payload,
+      signature,
+      env.STRIPE_WEBHOOK_SECRET
+    )
+  } catch (error) {
+    return c.json(
+      {
+        error: "Invalid Stripe webhook signature",
+        message: error instanceof Error ? error.message : "Unknown error",
+      },
+      400
+    )
+  }
+
+  const db = getApiDb(env.DATABASE_URL)
+
+  if (event.type === "checkout.session.completed") {
+    const session = event.data.object as Stripe.Checkout.Session
+    const subscriptionId = readStripeId(session.subscription)
+
+    if (subscriptionId) {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+      await syncStripeSubscription({ db, subscription })
+    }
+  }
+
+  if (
+    event.type === "customer.subscription.created" ||
+    event.type === "customer.subscription.updated" ||
+    event.type === "customer.subscription.deleted"
+  ) {
+    await syncStripeSubscription({
+      db,
+      subscription: event.data.object as Stripe.Subscription,
+    })
+  }
+
+  return c.json({ ok: true, event: event.type })
 })
 
 app.use("/api/*", async (c, next) => {
@@ -198,6 +464,10 @@ app.use("/api/*", async (c, next) => {
 
   if (!isRealQueueEndpoint) {
     return c.json({ error: "Endpoint is not enabled in production" }, 404)
+  }
+
+  if (!isAuthorizedInternalApiRequest(c)) {
+    return c.json({ error: "Unauthorized" }, 401)
   }
 
   await next()
@@ -220,14 +490,18 @@ app.get("/api/orgs/:orgId", (c) => c.json(demoOrgSummary))
 app.get("/api/orgs/:orgId/repos", (c) => {
   const search = c.req.query("search")?.toLowerCase()
   const repositories = search
-    ? demoRepositories.filter((repo) => repo.fullName.toLowerCase().includes(search))
+    ? demoRepositories.filter((repo) =>
+        repo.fullName.toLowerCase().includes(search)
+      )
     : demoRepositories
 
   return c.json({ repositories, page: 1, pageSize: repositories.length })
 })
 
 app.get("/api/repos/:repoId", (c) => {
-  const repo = demoRepositories.find((candidate) => candidate.id === c.req.param("repoId"))
+  const repo = demoRepositories.find(
+    (candidate) => candidate.id === c.req.param("repoId")
+  )
   if (!repo) {
     return c.json({ error: "Repository not found" }, 404)
   }
@@ -244,10 +518,22 @@ app.get("/api/repos/:repoId", (c) => {
       }),
       {}
     ),
-    eligibleAutoFixes: demoFindings.filter((finding) => finding.autofixSupported).length,
+    eligibleAutoFixes: demoFindings.filter(
+      (finding) => finding.autofixSupported
+    ).length,
     scanHistory: [
-      { id: "scan_3", status: "succeeded", triggerType: "manual", completedAt: new Date().toISOString() },
-      { id: "scan_2", status: "succeeded", triggerType: "pull_request", completedAt: new Date(Date.now() - 86_400_000).toISOString() },
+      {
+        id: "scan_3",
+        status: "succeeded",
+        triggerType: "manual",
+        completedAt: new Date().toISOString(),
+      },
+      {
+        id: "scan_2",
+        status: "succeeded",
+        triggerType: "pull_request",
+        completedAt: new Date(Date.now() - 86_400_000).toISOString(),
+      },
     ],
   })
 })
@@ -283,6 +569,18 @@ app.post("/api/repos/:repoId/scan", async (c) => {
 
   if (!repository) {
     return c.json({ error: "Repository not found" }, 404)
+  }
+
+  if (
+    !(await isRepositoryEligibleForPlan({
+      db,
+      repositoryId: repository.repositoryId,
+    }))
+  ) {
+    return c.json(
+      { error: "Repository is outside the current plan limits" },
+      403
+    )
   }
 
   const [scan] = await db
@@ -322,14 +620,20 @@ app.post("/api/findings/:findingId/create-fix-pr", async (c) => {
       id: dbFindings.id,
       repositoryId: dbFindings.repositoryId,
       installationId: repositories.installationId,
+      plan: organizations.plan,
+      billingStatus: organizations.billingStatus,
     })
     .from(dbFindings)
     .innerJoin(repositories, eq(dbFindings.repositoryId, repositories.id))
+    .innerJoin(organizations, eq(repositories.organizationId, organizations.id))
     .where(
       and(
         eq(dbFindings.status, "open"),
         isUuid(findingId)
-          ? or(eq(dbFindings.id, findingId), eq(dbFindings.fingerprint, findingId))
+          ? or(
+              eq(dbFindings.id, findingId),
+              eq(dbFindings.fingerprint, findingId)
+            )
           : eq(dbFindings.fingerprint, findingId)
       )
     )
@@ -337,6 +641,23 @@ app.post("/api/findings/:findingId/create-fix-pr", async (c) => {
 
   if (!finding) {
     return c.json({ error: "Open finding not found" }, 404)
+  }
+
+  if (
+    !(await isRepositoryEligibleForPlan({
+      db,
+      repositoryId: finding.repositoryId,
+    })) ||
+    !isFeatureEnabledForPlan({
+      plan: finding.plan,
+      billingStatus: finding.billingStatus,
+      feature: "fixPrEnabled",
+    })
+  ) {
+    return c.json(
+      { error: "Remediation PRs are not available on the current plan" },
+      403
+    )
   }
 
   const queues = createActionPinQueues(env.REDIS_URL)
@@ -347,7 +668,11 @@ app.post("/api/findings/:findingId/create-fix-pr", async (c) => {
     requestedByUserId: c.req.header("x-actionpin-user-id") ?? "api",
   })
   await queues.fixPrCreate.add("fix-pr.create", payload, {
-    jobId: queueJobId("fix", payload.repositoryId, payload.findingIds.join(",")),
+    jobId: queueJobId(
+      "fix",
+      payload.repositoryId,
+      payload.findingIds.join(",")
+    ),
   })
   await queues.connection.quit()
 
@@ -365,13 +690,17 @@ app.put("/api/repos/:repoId/policy-override", async (c) => {
   return c.json(override)
 })
 
-app.get("/api/orgs/:orgId/activity", (c) => c.json({ activity: demoActivities }))
+app.get("/api/orgs/:orgId/activity", (c) =>
+  c.json({ activity: demoActivities })
+)
 
 app.get("/api/orgs/:orgId/billing", (c) =>
   c.json({
     plan: demoOrgSummary.plan,
     status: demoOrgSummary.billingStatus,
-    privateRepoScanningEnabled: demoOrgSummary.billingStatus === "active",
+    privateRepoScanningEnabled: ["active", "trialing"].includes(
+      demoOrgSummary.billingStatus
+    ),
     checkoutAvailable: true,
   })
 )
@@ -383,7 +712,9 @@ app.post("/api/orgs/:orgId/billing/checkout", (c) =>
 )
 
 app.post("/api/pr/changed-paths", async (c) => {
-  const { paths } = z.object({ paths: z.array(z.string()) }).parse(await c.req.json())
+  const { paths } = z
+    .object({ paths: z.array(z.string()) })
+    .parse(await c.req.json())
   return c.json({ workflowPaths: paths.filter(workflowPathChanged) })
 })
 

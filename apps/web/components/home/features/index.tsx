@@ -1,80 +1,92 @@
-import { Activity, Cpu, Workflow } from "lucide-react";
-import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
-import Image from "next/image";
+import { Activity, Cpu, Workflow } from "lucide-react"
+import Image from "next/image"
+
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion"
 
 const accordionItems = [
   {
-    id: "smarter-ai",
+    id: "sha-pinning",
     icon: Cpu,
-    title: "Smarter AI Solutions",
-    description: "Smarter AI solutions don't just automate tasks. They connect data, workflows, and insights into a unified system growth.",
+    title: "Unpinned third-party actions",
+    description:
+      "Detect mutable tags like v3, main, or master, explain the supply-chain risk, and pin resolvable third-party actions to full commit SHAs in reviewable pull requests.",
   },
   {
-    id: "real-time-data",
+    id: "permissions",
     icon: Activity,
-    title: "Real-Time Data Insights",
-    description: "Smarter AI solutions don't just automate tasks. They connect data, workflows, and insights into a unified system growth.",
+    title: "Overbroad GITHUB_TOKEN permissions",
+    description:
+      "Flag workflows that use write-all, broad write scopes, or missing explicit permissions so teams can move toward least-privilege defaults.",
   },
   {
-    id: "seamless-automation",
+    id: "risky-triggers",
     icon: Workflow,
-    title: "Seamless Automation",
-    description: "Smarter AI solutions don't just automate tasks. They connect data, workflows, and insights into a unified system growth.",
+    title: "Risky pull_request_target and privileged patterns",
+    description:
+      "Surface dangerous combinations like pull_request_target with untrusted checkout, secrets exposure, privileged jobs, and unsafe shell interpolation.",
   },
-];
+]
 
 const Feature = () => {
-
   return (
     <section id="services" className="scroll-mt-16">
-      <div className="max-w-7xl mx-auto px-4">
+      <div className="mx-auto max-w-7xl px-4">
         <div className="border-x border-border">
-          <div className="py-4 sm:py-10 lg:py-20 px-8 lg:px-12">
-            <div className=" flex flex-col gap-4 sm:gap-6 max-w-2xl">
-              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-medium">
-                We provide{" "}
-                <span className="bg-[linear-gradient(90deg,var(--foreground)_-20%,var(--theme-primary)_94.54%,#FFFFFF_104.51%)] bg-clip-text text-transparent">best Features</span>
+          <div className="px-8 py-4 sm:py-10 lg:px-12 lg:py-16">
+            <div className="max-w-3xl">
+              <p className="text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
+                What action pin checks
+              </p>
+              <h2 className="mt-4 text-3xl font-medium sm:text-4xl lg:text-5xl">
+                High-signal GitHub Actions security checks your team will
+                actually review.
               </h2>
-              <p className="text-base sm:text-lg text-muted-foreground max-w-xl">
-                Design decisions don't happen in isolation. Lovart unifies color, layout, and voice into a cohesive brand world, built to scale.
+              <p className="mt-4 max-w-2xl text-base text-muted-foreground sm:text-lg">
+                We focus on workflow risks that are easy to miss in YAML review
+                and expensive to ignore in production.
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 border-t border-border">
-            <div className="p-5 sm:p-6 border-r border-border">
-              <div className="relative bg-[url('/images/feature-15-bg.webp')] bg-cover h-full w-full rounded-xl flex items-end justify-end">
+          <div className="grid grid-cols-1 border-t border-border lg:grid-cols-2">
+            <div className="border-r border-border p-5 sm:p-6">
+              <div className="relative flex h-full w-full items-end justify-end rounded-xl bg-[url('/images/feature-15-bg.webp')] bg-cover">
                 <Image
                   src="/images/feature-15-img.webp"
-                  alt="feature-15"
+                  alt="GitHub Actions security review"
                   width={500}
                   height={500}
-                  className=" max-h-full w-auto object-contain pt-6 pl-6 sm:pt-12 sm:pl-12"
+                  className="max-h-full w-auto object-contain pt-6 pl-6 sm:pt-12 sm:pl-12"
                 />
               </div>
             </div>
             <div>
-              <Accordion defaultValue={["smarter-ai"]} multiple={false}>
+              <Accordion defaultValue={["sha-pinning"]} multiple={false}>
                 {accordionItems.map((item) => (
                   <AccordionItem
                     key={item.id}
                     value={item.id}
-                    className={"data-open:border-t-2 data-open:border-foreground data-open:border-b data-open:border-b-border"}
+                    className="data-open:border-t-2 data-open:border-foreground data-open:border-b data-open:border-b-border"
                   >
-                    <AccordionTrigger className="p-6 xl:p-12 hover:no-underline rounded-none border-0 items-start **:data-[slot='accordion-trigger-icon']:hidden w-full flex flex-col cursor-pointer">
-                      {/* Collapsed: inline icon + title */}
-                      <div className="flex items-center gap-3 w-full group-aria-expanded/accordion-trigger:hidden">
-                        <item.icon size={24} className="text-foreground shrink-0" />
-                        <span className="text-xl xl:text-2xl font-medium text-foreground">{item.title}</span>
+                    <AccordionTrigger className="w-full cursor-pointer flex-col items-start rounded-none border-0 p-6 hover:no-underline **:data-[slot='accordion-trigger-icon']:hidden xl:p-12">
+                      <div className="group-aria-expanded/accordion-trigger:hidden flex w-full items-center gap-3">
+                        <item.icon size={24} className="shrink-0 text-foreground" />
+                        <span className="text-xl font-medium text-foreground xl:text-2xl">
+                          {item.title}
+                        </span>
                       </div>
-                      {/* Expanded: card layout with icon boxes + bold title */}
-                      <div className="hidden group-aria-expanded/accordion-trigger:flex flex-col items-start w-full gap-10 xl:gap-20">
-                        <div>
-                          <item.icon size={24} className="text-muted-foreground" />
-                        </div>
-                        <span className="text-xl xl:text-2xl font-semibold text-foreground">{item.title}</span>
+                      <div className="group-aria-expanded/accordion-trigger:flex hidden w-full flex-col items-start gap-10 xl:gap-16">
+                        <item.icon size={24} className="text-muted-foreground" />
+                        <span className="text-xl font-semibold text-foreground xl:text-2xl">
+                          {item.title}
+                        </span>
                       </div>
 
-                      <AccordionContent className="text-lg font-normal text-muted-foreground pb-0 pt-3 xl:pt-5">
+                      <AccordionContent className="pb-0 pt-3 text-lg font-normal text-muted-foreground xl:pt-5">
                         {item.description}
                       </AccordionContent>
                     </AccordionTrigger>

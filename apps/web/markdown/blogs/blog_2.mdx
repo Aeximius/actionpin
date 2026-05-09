@@ -1,25 +1,112 @@
 ---
-title: The Future of Digital Products in 2026
-excerpt: The Future of Digital Products in 2026
-date: 2026-03-05
+title: How to Scope GitHub Actions Permissions Without Breaking CI
+excerpt: Learn how to reduce GitHub Actions token permissions while keeping builds, releases, and repository automation working.
+date: 2026-05-07
 coverImage: /images/blog/blog-img-2.webp
-author: Arlene McCoy
-detail: We create conversion-driven layouts and visual structures that turn visitors into customers while keeping your brand visually powerful.
-tag: Updates
+author: action pin team
+detail: Most workflows do not need broad write access. This guide shows how to trim GitHub Actions permissions step by step.
+tag: Permissions
 ---
 
-### Editing Content
+One of the most useful GitHub Actions security improvements is also one of the easiest to delay: reducing token permissions.
 
-You can choose to set up different types of input fields depending on your content. For instance, a blog might have a title, a slug, and a long-form field for formatted content. These may be different for a product directory or a photo blog, where you may need to add an image field. To edit the fields each CMS item will have, click on any of the column titles. This will trigger a modal to add new fields, where you can also re-arrange the fields or modify or delete the existing ones.
+Teams avoid it because they assume something will break. Sometimes it does. The fix is not to keep broad write access everywhere. The fix is to scope access with intent.
 
-### Adding Content to the Canvas
+## Start with the default question
 
-After setting up the content, go back to the canvas. Your collections are accessible from the Insert menu. Open the Insert menu, navigate to the CMS Content section, and drag and drop your collection onto the canvas. This will add a special stack with layers connected to your data. From here, you can edit the visual properties on the right, just as you would do with a regular Stack.
+For every workflow, ask:
 
-### Add a Page with Content
+What does this job actually need to do?
 
-If you wish to add a page instead that will automatically be populated with data from the CMS, navigate to the left panel. One you are in the Pages tab, click on the + button next to the CMS section. If you add the Index page, a page will be added with a list of all of the items in your collection. If you add the Detail page, you will be presented with a page with content from your individual items.
+Common answers:
 
-Note: If you chose to add the sample data, a new detail page called /blog will be added to your website, and you will find the stack of content added into the page for you.
+- read repository contents
+- comment on a pull request
+- update a commit status
+- publish a package
+- create a release
+- deploy to an environment
 
-The detail page will display content pulled from the first entry of the collection by default. In order to preview other items in the collection, change the content by selecting a different item from the dropdown menu.
+Those are different access patterns. They should not all share the same token scope.
+
+## Use top-level permissions as a floor, not a shortcut
+
+A good baseline is:
+
+```yaml
+permissions:
+  contents: read
+```
+
+Then grant stronger permissions only in the job that needs them:
+
+```yaml
+jobs:
+  release:
+    permissions:
+      contents: write
+      packages: write
+```
+
+This prevents a test job, lint job, or analysis job from inheriting write access by default.
+
+## Watch for hidden write paths
+
+Some workflows need write access indirectly because they:
+
+- create pull requests
+- push version bumps
+- upload packages
+- write deployment statuses
+- comment on issues or PRs
+
+The answer is not to allow `write-all`. The answer is to identify the exact scope and confine it to the relevant job.
+
+## Common permission mistakes
+
+### `write-all` as a convenience setting
+
+This is fast during setup and expensive later. It makes review harder because nobody can tell which step actually needs privilege.
+
+### Using one workflow for both untrusted and privileged paths
+
+If a workflow runs on pull requests from forks and also needs write access, split the concerns. Keep the untrusted path read-only and move privileged operations elsewhere.
+
+### Forgetting repository-level defaults
+
+Even if a workflow looks minimal, repository defaults may still be broader than expected. Review both the workflow file and the repository or organization settings.
+
+## A rollout plan that avoids breakage
+
+If your team has many workflows, do not tighten everything at once. Use a staged rollout:
+
+1. Set `contents: read` in low-risk workflows.
+2. Move required write permissions to specific jobs.
+3. Test release and automation paths.
+4. Block new workflows that introduce broad permissions without justification.
+
+This gives you fast wins without creating a migration freeze.
+
+## When write permissions are justified
+
+Write scopes are not bad by themselves. They are bad when they are vague, inherited broadly, or mixed into untrusted execution paths.
+
+Legitimate examples include:
+
+- release publishing
+- changelog automation
+- labeling and triage bots
+- deployment status updates
+
+The goal is explicit access, not zero access.
+
+## The standard to aim for
+
+A healthy GitHub Actions permissions model is simple:
+
+- most workflows are read-only
+- privileged jobs are obvious in review
+- high-risk triggers are isolated
+- engineers can explain why each write scope exists
+
+That is enough to reduce a large class of GitHub workflow security issues before you ever reach enterprise-scale tooling.

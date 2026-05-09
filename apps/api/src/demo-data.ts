@@ -78,16 +78,19 @@ export const demoFindings: WorkflowFinding[] = [
     lineEnd: 19,
     offendingSnippet: "- uses: vendor/deploy-action@v1",
     autofixSupported: true,
-    recommendedFix: "Resolve v1 to a full SHA and replace the mutable reference.",
+    recommendedFix:
+      "Resolve v1 to a full SHA and replace the mutable reference.",
     semanticLocation: "uses:vendor/deploy-action@v1",
   },
   {
     ruleKey: "risky-pull-request-target",
-    title: "pull_request_target combines privileged context with untrusted code",
+    title:
+      "pull_request_target combines privileged context with untrusted code",
     severity: "high",
     status: "open",
     fingerprint: "demo_pr_target",
-    summary: "triage.yml checks out pull request head code in a privileged context.",
+    summary:
+      "triage.yml checks out pull request head code in a privileged context.",
     detailsMarkdown:
       "Split untrusted code execution into pull_request and keep privileged comments or labels in a separate workflow.",
     filePath: ".github/workflows/triage.yml",
@@ -95,7 +98,8 @@ export const demoFindings: WorkflowFinding[] = [
     lineEnd: 12,
     offendingSnippet: "on: pull_request_target",
     autofixSupported: false,
-    recommendedFix: "Avoid executing PR-controlled code under pull_request_target.",
+    recommendedFix:
+      "Avoid executing PR-controlled code under pull_request_target.",
     semanticLocation: "on.pull_request_target",
   },
 ]
@@ -104,6 +108,7 @@ export const demoActivities: ActivityLogEntry[] = [
   {
     id: "act_1",
     eventType: "scan.completed",
+    eventLabel: "Scan completed",
     actorType: "worker",
     repositoryName: "acme-labs/app",
     message: "Manual scan completed with 2 new high-severity findings.",
@@ -112,6 +117,7 @@ export const demoActivities: ActivityLogEntry[] = [
   {
     id: "act_2",
     eventType: "fix_pr.opened",
+    eventLabel: "Remediation PR opened",
     actorType: "actionpin",
     repositoryName: "acme-labs/docs",
     message: "Opened remediation PR for missing explicit permissions.",

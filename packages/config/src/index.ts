@@ -1,7 +1,9 @@
 import { z } from "zod"
 
 const sharedEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  NODE_ENV: z
+    .enum(["development", "test", "production"])
+    .default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
@@ -48,28 +50,46 @@ export const serverEnvSchema = sharedEnvSchema
   .merge(observabilityEnvSchema)
   .merge(aiEnvSchema)
 
-export const queueEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  DATABASE_URL: z.string().min(1),
-  REDIS_URL: z.string().min(1),
-}).merge(aiEnvSchema)
+export const queueEnvSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    DATABASE_URL: z.string().min(1),
+    REDIS_URL: z.string().min(1),
+  })
+  .merge(aiEnvSchema)
 
 export const githubWebhookEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  NODE_ENV: z
+    .enum(["development", "test", "production"])
+    .default("development"),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
   GITHUB_WEBHOOK_SECRET: z.string().min(1),
 })
 
+export const stripeWebhookEnvSchema = z.object({
+  NODE_ENV: z
+    .enum(["development", "test", "production"])
+    .default("development"),
+  DATABASE_URL: z.string().min(1),
+  STRIPE_SECRET_KEY: z.string().min(1),
+  STRIPE_WEBHOOK_SECRET: z.string().min(1),
+})
+
 export type ServerEnv = z.infer<typeof serverEnvSchema>
 export type QueueEnv = z.infer<typeof queueEnvSchema>
 export type GitHubWebhookEnv = z.infer<typeof githubWebhookEnvSchema>
+export type StripeWebhookEnv = z.infer<typeof stripeWebhookEnvSchema>
 
 export function parseServerEnv(env: NodeJS.ProcessEnv): ServerEnv {
   return serverEnvSchema.parse(env)
 }
 
-export function parseServerEnvOrThrow(env: NodeJS.ProcessEnv = process.env): ServerEnv {
+export function parseServerEnvOrThrow(
+  env: NodeJS.ProcessEnv = process.env
+): ServerEnv {
   const result = serverEnvSchema.safeParse(env)
   if (!result.success) {
     const details = result.error.issues
@@ -81,7 +101,9 @@ export function parseServerEnvOrThrow(env: NodeJS.ProcessEnv = process.env): Ser
   return result.data
 }
 
-export function parseQueueEnvOrThrow(env: NodeJS.ProcessEnv = process.env): QueueEnv {
+export function parseQueueEnvOrThrow(
+  env: NodeJS.ProcessEnv = process.env
+): QueueEnv {
   const result = queueEnvSchema.safeParse(env)
   if (!result.success) {
     const details = result.error.issues
@@ -102,6 +124,20 @@ export function parseGitHubWebhookEnvOrThrow(
       .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
       .join("; ")
     throw new Error(`Invalid ActionPin GitHub webhook environment: ${details}`)
+  }
+
+  return result.data
+}
+
+export function parseStripeWebhookEnvOrThrow(
+  env: NodeJS.ProcessEnv = process.env
+): StripeWebhookEnv {
+  const result = stripeWebhookEnvSchema.safeParse(env)
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+      .join("; ")
+    throw new Error(`Invalid ActionPin Stripe webhook environment: ${details}`)
   }
 
   return result.data

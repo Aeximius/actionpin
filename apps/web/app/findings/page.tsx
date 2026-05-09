@@ -6,6 +6,13 @@ import { AppShell } from "../components/app-shell"
 import { PageHeader } from "../components/ui-blocks"
 import { requireWorkspaceSession } from "../lib/server-session"
 import { FindingsTable } from "./findings-table"
+import { buildNoIndexMetadata } from "../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Workflow Findings",
+  description:
+    "Review GitHub Actions workflow security findings, recommended fixes, and remediation options in action pin.",
+})
 
 export default async function FindingsPage() {
   await requireWorkspaceSession("/findings")

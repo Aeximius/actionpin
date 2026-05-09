@@ -7,6 +7,7 @@ import { useFindingsQuery } from "@/lib/api-client"
 import type { WorkflowFinding } from "@workspace/types"
 
 import { DataTable } from "../components/data-table"
+import { DataTableSkeleton } from "../components/loading-skeletons"
 import { SeverityBadge } from "../components/ui-blocks"
 
 const columns: ColumnDef<WorkflowFinding>[] = [
@@ -47,11 +48,11 @@ export function FindingsTable() {
   const { data, isPending, isError } = useFindingsQuery()
 
   if (isPending) {
-    return <TableState message="Loading findings..." />
+    return <DataTableSkeleton columns={4} rows={6} />
   }
 
   if (isError) {
-    return <TableState message="Could not load findings." />
+    return <ErrorState message="Could not load findings." />
   }
 
   return (
@@ -63,7 +64,7 @@ export function FindingsTable() {
   )
 }
 
-function TableState({ message }: { message: string }) {
+function ErrorState({ message }: { message: string }) {
   return (
     <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}

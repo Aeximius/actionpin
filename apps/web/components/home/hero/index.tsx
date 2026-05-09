@@ -12,27 +12,27 @@ import Link from "next/link";
 const tabData = [
     {
         icon: Cpu,
-        title: "Intelligence",
+        title: "SHA Pinning",
         image: "/images/hero-18-img.webp",
     },
     {
         icon: LayoutGrid,
-        title: "Design Systems",
+        title: "Permissions",
         image: "/images/hero-18-img.webp",
     },
     {
         icon: RefreshCw,
-        title: "Automation",
+        title: "PR Events",
         image: "/images/hero-18-img.webp",
     },
     {
         icon: Server,
-        title: "Infrastructure",
+        title: "Third-Party Actions",
         image: "/images/hero-18-img.webp",
     },
     {
         icon: HardDrive,
-        title: "Optimization",
+        title: "Fix PRs",
         image: "/images/hero-18-img.webp",
     }
 ];
@@ -85,30 +85,39 @@ const HeroSection = () => {
                 <div className="border-x border-border">
                     <motion.div variants={itemVariants} className="flex flex-col items-center gap-3 sm:gap-6 py-8 sm:py-11 md:py-20 max-w-2xl mx-auto text-center">
                         <Badge variant={"outline"} className="h-auto rounded-full text-sm px-3 py-1 bg-muted/40">
-                            Get the biggest updates on <Link className="flex items-center gap-1 text-theme-primary/60 hover:text-theme-primary" href="#"><strong>Flux</strong>
+                            Read the latest guide on <Link className="flex items-center gap-1 text-theme-primary/60 hover:text-theme-primary" href="/blogs/blog_1"><strong>GitHub Actions security</strong>
                                 <ArrowRight size={16} className="" /></Link>
                         </Badge>
                         <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-medium">
-                            We building{" "}
+                            Find risky{" "}
                             <span className="bg-[linear-gradient(90deg,var(--foreground)_-20%,var(--theme-primary)_94.54%,#FFFFFF_104.51%)] bg-clip-text text-transparent">
-                                future of AI
+                                GitHub Actions before they merge
                             </span>
                         </h1>
-                        <p className="text-lg font-normal text-muted-foreground">Design decisions don't happen in isolation. Lovart unifies color, layout, and voice into a cohesive brand world, built to scale.</p>
-                        <div className="flex items-center gap-3">
+                        <p className="text-lg font-normal text-muted-foreground">
+                            action pin scans GitHub Actions workflows for SHA pinning gaps,
+                            overbroad token permissions, <code>pull_request_target</code> risk,
+                            and other workflow security issues. Then it helps your team fix them
+                            with reviewable PRs and guardrails.
+                        </p>
+                        <div className="flex items-center gap-3 flex-wrap justify-center">
                             <div className="w-fit h-fit relative inline-flex overflow-hidden p-px rounded-xl">
                                 <span className="absolute inset-0 rounded-md pointer-events-none overflow-hidden z-0">
                                     <span className="absolute -inset-full animate-spin animation-duration-[4s] bg-[conic-gradient(from_0deg,var(--color-theme-primary)_0deg,var(--color-theme-primary)_40deg,transparent_60deg)]" />
                                     <span className="absolute -inset-full animate-spin animation-duration-[4s] bg-[conic-gradient(from_180deg,var(--color-theme-primary)_0deg,var(--color-theme-primary)_40deg,transparent_60deg)]" />
                                 </span>
-                                <Button nativeButton={false} render={<Link href="/#contact" />} variant={"outline"} className="h-auto px-6 py-3 outline cursor-pointer dark:bg-background dark:hover:bg-muted rounded-xl relative z-1">
-                                    Get started
+                                <Button nativeButton={false} render={<Link href="/pricing" />} variant={"outline"} className="h-auto px-6 py-3 outline cursor-pointer dark:bg-background dark:hover:bg-muted rounded-xl relative z-1">
+                                    Start free
                                 </Button>
                             </div>
-                            <Button nativeButton={false} render={<Link href="/#contact" />} className="px-6 py-3 h-auto rounded-lg hover:bg-primary/80 cursor-pointer">
-                                Book a demo
+                            <Button nativeButton={false} render={<Link href="/blogs/blog_6" />} className="px-6 py-3 h-auto rounded-lg hover:bg-primary/80 cursor-pointer">
+                                Read the checklist
                             </Button>
                         </div>
+                        <p className="text-sm text-muted-foreground">
+                            Built for small engineering teams using GitHub Actions for CI, deploys,
+                            release automation, and repository bots.
+                        </p>
                     </motion.div>
                     <div>
                         <Tabs

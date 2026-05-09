@@ -14,11 +14,11 @@ export function PageHeader({
 }) {
   return (
     <header className="flex flex-col gap-4 pb-5 md:flex-row md:items-end md:justify-between">
-      <div>
-        <h1 className="mt-2 text-2xl font-semibold text-foreground sm:text-3xl">
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
           {title}
         </h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
+        <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
           {description}
         </p>
       </div>
@@ -39,16 +39,16 @@ export function MetricTile({
   icon: LucideIcon
 }) {
   return (
-    <div className="rounded-md border bg-card p-4 text-card-foreground">
+    <div className="rounded-2xl border border-border/70 bg-card/90 p-4 text-card-foreground shadow-sm backdrop-blur">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground uppercase">
+        <p className="text-[0.68rem] font-semibold tracking-[0.18em] text-muted-foreground uppercase">
           {label}
         </p>
-        <div className="flex size-8 items-center justify-center rounded-md bg-primary/10 text-primary">
+        <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
           <Icon className="size-4" />
         </div>
       </div>
-      <p className="mt-3 text-3xl font-semibold">{value}</p>
+      <p className="mt-4 text-3xl font-semibold tracking-tight">{value}</p>
       <p className="mt-1 text-sm text-muted-foreground">{detail}</p>
     </div>
   )
@@ -58,7 +58,7 @@ export function SeverityBadge({ severity }: { severity: string }) {
   return (
     <span
       className={cn(
-        "inline-flex rounded-sm px-1.5 py-1 text-xs font-medium capitalize",
+        "inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize",
         severity === "critical" && "bg-destructive/15 text-destructive",
         severity === "high" && "bg-destructive/10 text-destructive",
         severity === "medium" && "bg-primary/10 text-primary",

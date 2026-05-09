@@ -1,25 +1,125 @@
 ---
-title: How AI is Transforming Modern Business
-excerpt: How AI is Transforming Modern Business
-date: 2026-03-05
+title: GitHub Actions Security Best Practices for Small Teams
+excerpt: A practical guide to GitHub Actions security best practices, from SHA pinning and permissions to safer pull request workflows.
+date: 2026-05-08
 coverImage: /images/blog/blog-img-1.webp
-author: Arlene McCoy
-detail: We create conversion-driven layouts and visual structures that turn visitors into customers while keeping your brand visually powerful.
-tag: Insights
+author: action pin team
+detail: Learn the GitHub Actions security best practices that reduce supply-chain risk without turning your small team into a DevSecOps department.
+tag: Best Practices
 ---
 
-### Editing Content
+Small teams rely on GitHub Actions because it is fast, flexible, and already sits inside the developer workflow. The downside is that workflow YAML can quietly accumulate risk. A single unpinned third-party action, an overbroad `GITHUB_TOKEN`, or an unsafe pull request trigger can turn CI/CD into a supply-chain entry point.
 
-You can choose to set up different types of input fields depending on your content. For instance, a blog might have a title, a slug, and a long-form field for formatted content. These may be different for a product directory or a photo blog, where you may need to add an image field. To edit the fields each CMS item will have, click on any of the column titles. This will trigger a modal to add new fields, where you can also re-arrange the fields or modify or delete the existing ones.
+This guide covers the GitHub Actions security best practices that matter most when you want real risk reduction without a heavyweight rollout.
 
-### Adding Content to the Canvas
+## 1. Pin third-party actions to full commit SHAs
 
-After setting up the content, go back to the canvas. Your collections are accessible from the Insert menu. Open the Insert menu, navigate to the CMS Content section, and drag and drop your collection onto the canvas. This will add a special stack with layers connected to your data. From here, you can edit the visual properties on the right, just as you would do with a regular Stack.
+Tags are convenient, but they are movable. If a maintainer account is compromised or a tag is force-updated, your workflow can start running different code without any visible change in your repository.
 
-### Add a Page with Content
+Use full commit SHAs for third-party actions:
 
-If you wish to add a page instead that will automatically be populated with data from the CMS, navigate to the left panel. One you are in the Pages tab, click on the + button next to the CMS section. If you add the Index page, a page will be added with a list of all of the items in your collection. If you add the Detail page, you will be presented with a page with content from your individual items.
+```yaml
+- uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608
+```
 
-Note: If you chose to add the sample data, a new detail page called /blog will be added to your website, and you will find the stack of content added into the page for you.
+This is the safest default for actions outside your direct control.
 
-The detail page will display content pulled from the first entry of the collection by default. In order to preview other items in the collection, change the content by selecting a different item from the dropdown menu.
+## 2. Scope `GITHUB_TOKEN` permissions explicitly
+
+Many teams still rely on default repository permissions. That usually grants more access than a workflow step actually needs.
+
+Start with `read` wherever possible and add only the scopes required by the job:
+
+```yaml
+permissions:
+  contents: read
+```
+
+If a workflow needs to open pull requests, publish packages, or update deployments, scope those permissions to the specific job that needs them.
+
+## 3. Treat `pull_request_target` as a high-risk trigger
+
+`pull_request_target` runs with the base repository context, which makes it useful for some automation and dangerous for untrusted code paths.
+
+Use it only when you can clearly explain:
+
+- why you need it instead of `pull_request`
+- which steps touch secrets or write access
+- how you prevent attacker-controlled code from being executed
+
+If you cannot answer those three points, switch to a safer event.
+
+## 4. Separate untrusted code from privileged jobs
+
+A common mistake is mixing code from forks with secrets, deployment credentials, or write-capable tokens in the same workflow.
+
+A safer pattern is:
+
+- run tests from forks in unprivileged jobs
+- keep release, deployment, and write operations in trusted branches
+- require manual approval or branch protection before privileged jobs run
+
+This reduces the blast radius when community contributions are part of the workflow.
+
+## 5. Prefer OpenID Connect over long-lived cloud secrets
+
+If GitHub Actions deploys to AWS, GCP, or Azure, long-lived cloud keys stored in secrets are usually the wrong choice.
+
+OIDC lets you exchange short-lived identity tokens for cloud access at runtime. That gives you:
+
+- better least privilege
+- simpler secret rotation
+- tighter trust boundaries per repository, branch, or environment
+
+For teams deploying from GitHub, OIDC is one of the highest-leverage security improvements available.
+
+## 6. Review inline shell carefully
+
+Many GitHub workflow vulnerabilities do not come from actions at all. They come from shell scripts that interpolate user-controlled values like branch names, titles, labels, or issue content.
+
+Be cautious when workflows use:
+
+- `github.event.pull_request.title`
+- `github.head_ref`
+- issue or PR body content
+- values passed into `run:` blocks without sanitization
+
+If attacker-controlled input reaches the shell, assume command injection is possible until proven otherwise.
+
+## 7. Keep workflow changes visible in code review
+
+Workflow YAML deserves the same review quality as production code. That means:
+
+- protected branches
+- required reviews
+- explicit reviewer attention on `.github/workflows`
+- automated checks that flag risky patterns before merge
+
+Most teams do not need more dashboards. They need insecure workflow changes to stop slipping through ordinary pull requests.
+
+## 8. Build a short remediation queue
+
+A long backlog of security findings usually dies. A short, opinionated queue gets fixed.
+
+Prioritize in this order:
+
+1. Unpinned third-party actions
+2. Overbroad write permissions
+3. Unsafe `pull_request_target` usage
+4. Long-lived deployment secrets
+5. Shell injection risks in `run:` steps
+
+This creates a realistic path to better GitHub workflow security even if your team only has a few hours each sprint.
+
+## A practical operating model
+
+For a small team, the best security model is usually:
+
+- scan every workflow change
+- block the highest-risk patterns
+- open reviewable fixes where automation is safe
+- leave the final merge decision with engineers
+
+That keeps velocity intact while making GitHub Actions risk visible and manageable.
+
+If your team uses GitHub Actions for deploys, releases, or repository automation, these best practices are enough to materially improve your posture without adding enterprise process overhead.

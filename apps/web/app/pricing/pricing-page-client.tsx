@@ -30,11 +30,11 @@ export function PricingPageClient({ plans }: { plans: PricingPlan[] }) {
     <>
       <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
         <h1 className="max-w-2xl text-4xl leading-tight font-semibold text-foreground sm:text-5xl">
-          Flexible pricing plans for every repository posture
+          Pricing for GitHub Actions security scanning and hardening
         </h1>
         <p className="mt-5 max-w-2xl text-base leading-7 text-muted-foreground">
-          Start with basic workflow visibility, then scale into automated
-          guardrails and reviewable remediation as your team grows.
+          Start with a public repository, then add private-repo scanning,
+          workflow guardrails, and reviewable remediation as your team grows.
         </p>
 
         <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
@@ -65,14 +65,14 @@ export function PricingPageClient({ plans }: { plans: PricingPlan[] }) {
             Billed annually
           </Label>
           <span className="inline-flex rounded-md bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
-            Save 10%
+            Save 20%
           </span>
         </div>
 
         {checkoutUnavailable ? (
           <div className="mt-5 rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground shadow-sm">
-            Checkout is not configured for this plan yet. Contact support or try
-            again later.
+            Checkout is not configured for this plan yet. Contact action pin or
+            try again later.
           </div>
         ) : null}
       </div>
@@ -100,9 +100,8 @@ function PricingCard({
   return (
     <Card
       className={cn(
-        "flex min-h-full flex-col overflow-hidden",
-        plan.isBestValue && "border-primary shadow-md",
-        plan.isDecoy && "bg-card/80"
+        "flex min-h-full flex-col overflow-hidden rounded-xl bg-card/80 shadow-xl supports-[backdrop-filter]:bg-card/55 supports-[backdrop-filter]:backdrop-blur-md",
+        plan.isBestValue && "border-primary shadow-md shadow-primary/10"
       )}
     >
       <CardHeader className="min-h-66">
@@ -137,7 +136,7 @@ function PricingCard({
       </CardHeader>
 
       <CardContent className="border-t border-border pt-5">
-        <p className="text-sm font-semibold">{plan.name} plan includes;</p>
+        <p className="text-sm font-semibold">{plan.name} includes:</p>
         <ul className="mt-5 grid gap-3 text-sm">
           {plan.features.map((feature) => (
             <li key={feature} className="flex gap-3 leading-6">
@@ -149,7 +148,11 @@ function PricingCard({
       </CardContent>
 
       <CardFooter className="mt-auto">
-        <PricingCta href={ctaHref} isContactPlan={isContactPlan} />
+        <PricingCta
+          href={ctaHref}
+          isContactPlan={isContactPlan}
+          planName={plan.name}
+        />
       </CardFooter>
     </Card>
   )
@@ -158,11 +161,17 @@ function PricingCard({
 function PricingCta({
   href,
   isContactPlan,
+  planName,
 }: {
   href: string
   isContactPlan: boolean
+  planName: string
 }) {
-  const label = isContactPlan ? "Contact Us" : "Select Plan"
+  const label = isContactPlan
+    ? "Contact us"
+    : planName === "Free"
+      ? "Start free"
+      : "Choose plan"
   const className = "w-full"
   const variant = isContactPlan ? "outline" : "default"
   const children = (

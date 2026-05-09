@@ -1,5 +1,11 @@
 import { notFound } from "next/navigation"
-import { CheckCircle2, CloudDownload, Info, Rocket, XCircle } from "lucide-react"
+import {
+  CheckCircle2,
+  CloudDownload,
+  Info,
+  Rocket,
+  XCircle,
+} from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -17,6 +23,13 @@ import { AppShell } from "../components/app-shell"
 import { PageHeader } from "../components/ui-blocks"
 import { getBillingData } from "../lib/data-access"
 import { requireWorkspaceSession } from "../lib/server-session"
+import { buildNoIndexMetadata } from "../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Billing",
+  description:
+    "Manage your action pin subscription, repository limits, billing history, and payment state.",
+})
 
 export default async function BillingPage() {
   const session = await requireWorkspaceSession("/billing")
@@ -26,15 +39,12 @@ export default async function BillingPage() {
     notFound()
   }
 
-  const scannedRepoCount = billing.privateRepoScanningEnabled
-    ? billing.repositoryCount
-    : 0
   const privateRepoUsagePercent = getUsagePercent(
-    billing.privateRepoCount,
-    billing.repositoryCount
+    billing.scannedPrivateRepoCount,
+    billing.privateRepoLimit
   )
   const scannedRepoUsagePercent = getUsagePercent(
-    scannedRepoCount,
+    billing.scannedRepositoryCount,
     billing.repositoryCount
   )
 
@@ -59,13 +69,16 @@ export default async function BillingPage() {
             items={[
               {
                 label: "Private repositories",
-                value: String(billing.privateRepoCount),
+                value: formatLimitUsage(
+                  billing.scannedPrivateRepoCount,
+                  billing.privateRepoLimit
+                ),
                 percent: privateRepoUsagePercent,
                 tone: "primary",
               },
               {
                 label: "Repositories with scanning enabled",
-                value: String(scannedRepoCount),
+                value: String(billing.scannedRepositoryCount),
                 percent: scannedRepoUsagePercent,
                 tone: "secondary",
               },
@@ -268,12 +281,20 @@ function BillingStatusBadge({ status }: { status: BillingStatus }) {
   )
 }
 
-function getUsagePercent(value: number, limit: number) {
+function getUsagePercent(value: number, limit: number | null) {
+  if (limit === null) {
+    return value > 0 ? 100 : 0
+  }
+
   if (limit <= 0) {
     return 0
   }
 
   return Math.min(100, Math.round((value / limit) * 100))
+}
+
+function formatLimitUsage(value: number, limit: number | null) {
+  return limit === null ? String(value) : `${value}/${limit}`
 }
 
 function formatPlanLabel(plan: BillingPlan) {

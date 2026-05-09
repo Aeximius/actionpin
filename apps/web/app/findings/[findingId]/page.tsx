@@ -12,6 +12,13 @@ import {
   queueFindingFixPullRequest,
 } from "../../lib/data-access"
 import { requireWorkspaceSession } from "../../lib/server-session"
+import { buildNoIndexMetadata } from "../../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Finding Detail",
+  description:
+    "Inspect a workflow security finding, review the recommended fix, and create a remediation pull request in action pin.",
+})
 
 export default async function FindingDetailPage({
   params,

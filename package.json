@@ -13,13 +13,23 @@
   "devDependencies": {
     "@workspace/eslint-config": "workspace:*",
     "@workspace/typescript-config": "workspace:*",
-    "next": "16.1.6",
+    "next": "16.2.6",
     "prettier": "^3.8.1",
     "prettier-plugin-tailwindcss": "^0.7.2",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "turbo": "^2.8.17",
     "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "esbuild": "^0.27.3",
+      "brace-expansion@1": "1.1.14",
+      "flatted": "3.4.2",
+      "minimatch@3": "3.1.5",
+      "picomatch@2": "2.3.2",
+      "postcss": "^8.5.14"
+    }
   },
   "packageManager": "pnpm@9.15.9",
   "engines": {

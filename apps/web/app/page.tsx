@@ -16,6 +16,15 @@ import Navbar from "@/components/layout/navbar"
 import ScrollToTop from "@/components/shared/scroll-to-top"
 import Spacer from "@/components/shared/spacer"
 
+import { buildPageMetadata } from "./site-metadata"
+
+export const metadata = buildPageMetadata({
+  title: "GitHub Actions Security Scanner & Hardening",
+  description:
+    "Harden GitHub Actions with workflow scanning, SHA pinning checks, token permission reviews, reviewable fix PRs, and GitHub-native PR guardrails for small engineering teams.",
+  path: "/",
+})
+
 export default function Page() {
   return (
     <>

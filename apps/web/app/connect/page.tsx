@@ -6,6 +6,13 @@ import { AppBrand } from "../components/app-brand"
 import { ProviderLogo } from "../components/provider-logo"
 import { encodeGitHubInstallState } from "../lib/github-install-state"
 import { requirePageSession } from "../lib/server-session"
+import { buildNoIndexMetadata } from "../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Connect GitHub",
+  description:
+    "Install the action pin GitHub App to scan workflows, open reviewable fix PRs, and enforce GitHub Actions guardrails.",
+})
 
 function getAppOrigin() {
   return (
@@ -48,10 +55,11 @@ export default async function ConnectPage() {
               Install the GitHub App
             </h1>
             <p className="mt-4 max-w-2xl text-sm leading-6 text-muted-foreground">
-              ActionPin needs repository metadata, workflow contents, checks,
-              and pull request access to scan workflows and open reviewable fix
-              PRs. Permissions stay scoped to the selected accounts and
-              repositories.
+              action pin needs repository metadata, workflow contents, checks,
+              and pull request access to scan GitHub Actions, open reviewable
+              fix PRs, and post workflow security guardrails in pull requests.
+              Permissions stay scoped to the accounts and repositories you
+              select.
             </p>
             <Button
               asChild
@@ -69,7 +77,7 @@ export default async function ConnectPage() {
               "Repository contents: read/write for fix branches",
               "Pull requests: read/write for remediation PRs",
               "Actions: read for workflow discovery",
-              "Checks: read/write for PR guardrails",
+              "Checks: read/write for pull request guardrails",
               "Metadata: read for repository sync",
             ].map((item) => (
               <div

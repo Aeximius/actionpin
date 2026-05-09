@@ -11,6 +11,13 @@ import {
 } from "../lib/data-access"
 import { requirePageSession } from "../lib/server-session"
 import { AiSettingsPanel } from "../policies/ai-settings-panel"
+import { buildNoIndexMetadata } from "../site-metadata"
+
+export const metadata = buildNoIndexMetadata({
+  title: "Onboarding",
+  description:
+    "Finish setting up action pin, connect GitHub, and start your first GitHub Actions security scan.",
+})
 
 const connectedSteps = [
   { label: "GitHub installation received", status: "done" },
@@ -45,15 +52,15 @@ function StepStatusIcon({ status }: Pick<OnboardingStep, "status">) {
 const onboardingCopy = {
   connected: {
     eyebrow: "Workspace ready",
-    title: "ActionPin is ready",
+    title: "action pin is ready",
     description:
-      "Your connected workspace is available. Open the overview to review repositories, findings, policies, and activity.",
+      "Your workspace is connected. Open the overview to review repositories, workflow findings, policies, and recent security activity.",
   },
   disconnected: {
     eyebrow: "Connect GitHub",
     title: "Install the GitHub App to create your workspace",
     description:
-      "No GitHub organization is connected to this account yet. If GitHub leaves you on its installation page after install, come back here and ActionPin will finish setup automatically.",
+      "No GitHub organization is connected yet. If GitHub leaves you on its installation page after install, come back here and action pin will finish setup automatically.",
   },
 } as const
 
@@ -102,7 +109,7 @@ function OnboardingError({ error }: { error?: string }) {
 
   const message =
     error === "github_installation_incomplete"
-      ? "GitHub did not return a complete installation callback. Start the install again from ActionPin."
+      ? "GitHub did not return a complete installation callback. Start the install again from action pin."
       : "GitHub installation could not be finalized. Check the GitHub App callback URL and production environment variables, then try again."
 
   return (

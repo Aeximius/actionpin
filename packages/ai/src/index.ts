@@ -15,6 +15,7 @@ import {
   type Severity,
   type WorkflowFinding,
   type RuleKey,
+  isFeatureEnabledForPlan,
 } from "@workspace/types"
 
 export const defaultGeneralModel = "openai/gpt-5.4"
@@ -99,7 +100,13 @@ export function evaluateAiAvailability({
   isPrivate: boolean
   aiPrivateRepoOptIn: boolean
 }) {
-  if (plan === "free" || !["active", "trialing"].includes(billingStatus)) {
+  if (
+    !isFeatureEnabledForPlan({
+      plan,
+      billingStatus,
+      feature: "aiEnabled",
+    })
+  ) {
     return {
       enabled: false,
       reason: "paid_plan_required" as const,
@@ -338,7 +345,9 @@ function buildFallbackArtifact(
       summary: `${input.changedWorkflowPaths.length} workflow file(s) changed with ${input.findingSummaries.length} ActionPin finding(s).`,
       riskChange: input.findingSummaries.length > 0 ? "higher" : "no_change",
       blockingReason:
-        input.conclusion === "failure" ? "Blocking policy violations were found." : null,
+        input.conclusion === "failure"
+          ? "Blocking policy violations were found."
+          : null,
       reviewNotes: input.findingSummaries.map((finding) => finding.summary),
       recommendedNextSteps:
         input.findingSummaries.length > 0
@@ -393,16 +402,19 @@ function buildFallbackArtifact(
 
   const structuredJson = aiPolicyRecommendationSchema.parse({
     summary: `Suggested rollout for ${input.organizationName} based on current ActionPin findings.`,
-    recommendations: Object.entries(input.findingsByRule).map(([ruleKey, count]) => ({
-      ruleKey: ruleKey as RuleKey,
-      suggestedSeverity: count > 0 ? "high" : "medium",
-      suggestedMode: count > 0 ? "warning" : "advisory",
-      rationale:
-        count > 0
-          ? `${count} open finding(s) make this rule worth active rollout.`
-          : "No open findings currently require stricter enforcement.",
-      rolloutNote: "Start advisory or warning, then move to blocking after the team confirms the signal quality.",
-    })),
+    recommendations: Object.entries(input.findingsByRule).map(
+      ([ruleKey, count]) => ({
+        ruleKey: ruleKey as RuleKey,
+        suggestedSeverity: count > 0 ? "high" : "medium",
+        suggestedMode: count > 0 ? "warning" : "advisory",
+        rationale:
+          count > 0
+            ? `${count} open finding(s) make this rule worth active rollout.`
+            : "No open findings currently require stricter enforcement.",
+        rolloutNote:
+          "Start advisory or warning, then move to blocking after the team confirms the signal quality.",
+      })
+    ),
   })
 
   return {
@@ -417,14 +429,18 @@ function buildFallbackArtifact(
   }
 }
 
-function renderFindingExplainer(input: z.infer<typeof aiFindingExplainerSchema>) {
+function renderFindingExplainer(
+  input: z.infer<typeof aiFindingExplainerSchema>
+) {
   return [
     `**Risk**\n${input.riskSummary}`,
     `**Why this matters**\n${input.whyItMatters}`,
     `**Blast radius**\n${input.blastRadius}`,
     `**Recommended action**\n${input.recommendedAction}`,
     renderList("Assumptions", input.assumptions),
-  ].filter(Boolean).join("\n\n")
+  ]
+    .filter(Boolean)
+    .join("\n\n")
 }
 
 function renderRemediationPlan(input: z.infer<typeof aiRemediationPlanSchema>) {
@@ -434,35 +450,48 @@ function renderRemediationPlan(input: z.infer<typeof aiRemediationPlanSchema>) {
     renderList("Validation", input.validationSteps),
     `**Confidence**\n${input.confidence}`,
     renderList("Assumptions", input.assumptions),
-  ].filter(Boolean).join("\n\n")
+  ]
+    .filter(Boolean)
+    .join("\n\n")
 }
 
 function renderPrReviewSummary(input: z.infer<typeof aiPrReviewSummarySchema>) {
   return [
     `**Summary**\n${input.summary}`,
     `**Risk change**\n${input.riskChange}`,
-    input.blockingReason ? `**Blocking reason**\n${input.blockingReason}` : null,
+    input.blockingReason
+      ? `**Blocking reason**\n${input.blockingReason}`
+      : null,
     renderList("Review notes", input.reviewNotes),
     renderList("Next steps", input.recommendedNextSteps),
-  ].filter(Boolean).join("\n\n")
+  ]
+    .filter(Boolean)
+    .join("\n\n")
 }
 
-function renderWeeklyDigestSummary(input: z.infer<typeof aiWeeklyDigestSummarySchema>) {
+function renderWeeklyDigestSummary(
+  input: z.infer<typeof aiWeeklyDigestSummarySchema>
+) {
   return [
     `**Summary**\n${input.executiveSummary}`,
     renderList(
       "Top priorities",
       input.topPriorities.map(
-        (priority) => `${priority.repository}: ${priority.title} - ${priority.reason}`
+        (priority) =>
+          `${priority.repository}: ${priority.title} - ${priority.reason}`
       )
     ),
     renderList("Quick wins", input.quickWins),
     renderList("Manual review", input.manualReviewItems),
     renderList("Regressions", input.regressions),
-  ].filter(Boolean).join("\n\n")
+  ]
+    .filter(Boolean)
+    .join("\n\n")
 }
 
-function renderPolicyRecommendation(input: z.infer<typeof aiPolicyRecommendationSchema>) {
+function renderPolicyRecommendation(
+  input: z.infer<typeof aiPolicyRecommendationSchema>
+) {
   return [
     `**Summary**\n${input.summary}`,
     renderList(
@@ -483,7 +512,10 @@ function renderList(title: string, items: string[]) {
   return [`**${title}**`, ...items.map((item) => `- ${item}`)].join("\n")
 }
 
-function selectModel(input: GenerateAiArtifactInput, config: AiGenerationConfig) {
+function selectModel(
+  input: GenerateAiArtifactInput,
+  config: AiGenerationConfig
+) {
   if (input.model) {
     return input.model
   }
@@ -492,10 +524,18 @@ function selectModel(input: GenerateAiArtifactInput, config: AiGenerationConfig)
     input.artifactType === "pr_review_summary" ||
     input.artifactType === "weekly_digest_summary"
   ) {
-    return config.fastModel ?? process.env.ACTIONPIN_AI_MODEL_FAST ?? defaultFastModel
+    return (
+      config.fastModel ??
+      process.env.ACTIONPIN_AI_MODEL_FAST ??
+      defaultFastModel
+    )
   }
 
-  return config.generalModel ?? process.env.ACTIONPIN_AI_MODEL_GENERAL ?? defaultGeneralModel
+  return (
+    config.generalModel ??
+    process.env.ACTIONPIN_AI_MODEL_GENERAL ??
+    defaultGeneralModel
+  )
 }
 
 function sortJson(value: unknown): unknown {

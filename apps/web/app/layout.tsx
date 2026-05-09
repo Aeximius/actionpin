@@ -6,6 +6,12 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { cn } from "@workspace/ui/lib/utils"
 
 import { Providers } from "./providers"
+import {
+  defaultDescription,
+  defaultTitle,
+  siteName,
+  siteUrl,
+} from "./site-metadata"
 
 const fontSans = Geist({
   subsets: ["latin"],
@@ -18,12 +24,63 @@ const fontMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "ActionPin",
-  description:
-    "GitHub Actions hardening for small teams: scan workflows, explain risks, open safe remediation PRs, and block unsafe changes.",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: defaultTitle,
+    template: `%s | ${siteName}`,
+  },
+  description: defaultDescription,
+  keywords: [
+    "github actions security",
+    "github actions hardening",
+    "github actions security scanner",
+    "github actions permissions",
+    "github actions sha pinning",
+    "github workflow security",
+    "pull_request_target security",
+    "ci cd security github actions",
+  ],
+  applicationName: siteName,
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    title: defaultTitle,
+    description: defaultDescription,
+    url: "/",
+    siteName,
+    type: "website",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: `${siteName} open graph image`,
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: defaultTitle,
+    description: defaultDescription,
+    images: ["/og-image.png"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      noimageindex: false,
+      "max-video-preview": -1,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
   icons: {
-    icon: "/logos/actionpin_logo.svg",
-    apple: "/logos/actionpin_logo.svg",
+    icon: "/logos/actionpin_symbol.svg",
+    shortcut: "/logos/actionpin_symbol.svg",
+    apple: "/logos/actionpin_symbol.svg",
   },
 }
 
@@ -37,7 +94,7 @@ export default function RootLayout({
       lang="en"
       suppressHydrationWarning
       className={cn(
-        "antialiased",
+        "scroll-smooth antialiased",
         fontMono.variable,
         "font-sans",
         fontSans.variable

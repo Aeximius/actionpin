@@ -6,6 +6,7 @@ import { useActivityQuery } from "@/lib/api-client"
 import type { ActivityLogEntry } from "@workspace/types"
 
 import { DataTable } from "../components/data-table"
+import { DataTableSkeleton } from "../components/loading-skeletons"
 
 const columns: ColumnDef<ActivityLogEntry>[] = [
   {
@@ -34,11 +35,11 @@ export function ActivityTable() {
   const { data, isPending, isError } = useActivityQuery()
 
   if (isPending) {
-    return <TableState message="Loading activity..." />
+    return <DataTableSkeleton columns={3} rows={8} />
   }
 
   if (isError) {
-    return <TableState message="Could not load activity." />
+    return <ErrorState message="Could not load activity." />
   }
 
   return (
@@ -54,7 +55,7 @@ export function ActivityTable() {
   )
 }
 
-function TableState({ message }: { message: string }) {
+function ErrorState({ message }: { message: string }) {
   return (
     <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
       {message}

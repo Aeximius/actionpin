@@ -1,11 +1,21 @@
 "use client"
 
 import { FormEvent, useMemo, useState } from "react"
+import Image from "next/image"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Loader2, Mail } from "lucide-react"
 
 import { authClient } from "@/lib/auth-client"
 import { Button } from "@workspace/ui/components/button"
+import { Input } from "@workspace/ui/components/input"
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+  REGEXP_ONLY_DIGITS,
+} from "@workspace/ui/components/input-otp"
+import { Label } from "@workspace/ui/components/label"
+import { Separator } from "@workspace/ui/components/separator"
 
 import { ProviderLogo } from "../components/provider-logo"
 
@@ -17,7 +27,7 @@ type SignInFormProps = {
 }
 
 function getEmailName(email: string) {
-  return email.split("@")[0] || "ActionPin user"
+  return email.split("@")[0] || "action pin user"
 }
 
 function getSafeCallbackURL(callbackURL: string | null) {
@@ -30,6 +40,22 @@ function getSafeCallbackURL(callbackURL: string | null) {
   }
 
   return callbackURL
+}
+
+function maskEmail(email: string) {
+  const [localPart = "", domain = ""] = email.split("@")
+
+  if (!localPart || !domain) {
+    return email
+  }
+
+  if (localPart.length <= 2) {
+    return `${localPart[0] ?? ""}*@${domain}`
+  }
+
+  return `${localPart.slice(0, 2)}${"*".repeat(
+    Math.max(localPart.length - 2, 2)
+  )}@${domain}`
 }
 
 export function SignInForm({ githubEnabled, googleEnabled }: SignInFormProps) {
@@ -86,6 +112,7 @@ export function SignInForm({ githubEnabled, googleEnabled }: SignInFormProps) {
         throw new Error("OTP send failed")
       }
 
+      setOtp("")
       setStep("code")
     } catch {
       setErrorMessage(
@@ -121,115 +148,182 @@ export function SignInForm({ githubEnabled, googleEnabled }: SignInFormProps) {
   }
 
   return (
-    <div className="w-full max-w-md rounded-md border border-border bg-card p-5 shadow-sm">
-      <div>
-        <p className="text-xs font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-          Secure access
-        </p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-          Sign in to ActionPin
+    <div className="w-full max-w-md rounded-3xl border border-border/70 bg-card px-6 py-6 shadow-sm sm:px-7 sm:py-7">
+      <Image
+        alt="action pin"
+        src="/logos/actionpin_logo.svg"
+        width={191}
+        height={30}
+        priority
+        className="h-9 w-auto"
+      />
+
+      <div className="mt-8">
+        <h1 className="text-3xl font-semibold tracking-tight">
+          {step === "email" ? "Sign in" : "Verify your sign-in"}
         </h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Use OAuth or a one-time email code to access your repositories and
-          findings.
+        <p className="mt-3 text-sm leading-7 text-muted-foreground">
+          {step === "email"
+            ? "Use OAuth or a one-time email code to access repositories, workflow findings, and GitHub Actions policy settings."
+            : "Enter the six-digit code we sent to your inbox to finish signing in to action pin."}
         </p>
-      </div>
-
-      <div className="mt-6 grid gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          className="h-10 justify-center gap-3 border-border bg-transparent"
-          disabled={isSubmitting || !githubEnabled}
-          onClick={() => signInWithProvider("github")}
-        >
-          <ProviderLogo provider="github" />
-          {githubEnabled ? "Continue with GitHub" : "GitHub unavailable"}
-        </Button>
-        {googleEnabled ? (
-          <Button
-            type="button"
-            variant="outline"
-            className="h-10 justify-center gap-3 border-border bg-transparent"
-            disabled={isSubmitting}
-            onClick={() => signInWithProvider("google")}
-          >
-            <ProviderLogo provider="google" />
-            Continue with Google
-          </Button>
-        ) : null}
-      </div>
-
-      <div className="my-6 flex items-center gap-3 text-xs tracking-[0.14em] text-muted-foreground uppercase">
-        <span className="h-px flex-1 bg-border" />
-        Email code
-        <span className="h-px flex-1 bg-border" />
       </div>
 
       {step === "email" ? (
-        <form className="grid gap-3" onSubmit={sendOtp}>
-          <label className="grid gap-2 text-sm font-medium">
-            Email
-            <input
-              required
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              className="h-10 rounded-md border border-border bg-background px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
-              placeholder="you@company.com"
-            />
-          </label>
-          <Button
-            type="submit"
-            className="h-10 bg-primary text-primary-foreground hover:bg-primary/80"
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Mail className="size-4" />
-            )}
-            Send code
-          </Button>
-        </form>
+        <>
+          <div className="mt-8 grid gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 justify-center gap-3 rounded-xl border-border/70 bg-transparent"
+              disabled={isSubmitting || !githubEnabled}
+              onClick={() => signInWithProvider("github")}
+            >
+              <ProviderLogo provider="github" />
+              {githubEnabled ? "Continue with GitHub" : "GitHub unavailable"}
+            </Button>
+            {googleEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 justify-center gap-3 rounded-xl border-border/70 bg-transparent"
+                disabled={isSubmitting}
+                onClick={() => signInWithProvider("google")}
+              >
+                <ProviderLogo provider="google" />
+                Continue with Google
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="my-6 flex items-center gap-3 text-xs tracking-[0.14em] text-muted-foreground uppercase">
+            <Separator className="flex-1" />
+            Email code
+            <Separator className="flex-1" />
+          </div>
+
+          <form className="grid gap-4" onSubmit={sendOtp}>
+            <div className="grid gap-2">
+              <Label htmlFor="email" className="text-sm font-medium">
+                Work email
+              </Label>
+              <Input
+                id="email"
+                required
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                className="h-11 rounded-xl border-border/70 bg-background/70 px-3"
+                placeholder="you@company.com"
+              />
+            </div>
+            <Button
+              type="submit"
+              className="h-11 rounded-xl"
+              disabled={isSubmitting}
+              size="lg"
+            >
+              {isSubmitting ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Mail className="size-4" />
+              )}
+              Send code
+            </Button>
+          </form>
+
+          <p className="mt-4 text-sm leading-6 text-muted-foreground">
+            We&apos;ll send a six-digit sign-in code. New users can follow the
+            same path and create their action pin access profile on first
+            entry.
+          </p>
+        </>
       ) : (
-        <form className="grid gap-3" onSubmit={verifyOtp}>
-          <label className="grid gap-2 text-sm font-medium">
-            Code
-            <input
-              required
+        <form className="mt-8 grid gap-6" onSubmit={verifyOtp}>
+          <div className="rounded-2xl border border-border/70 bg-muted/30 p-4">
+            <p className="text-sm text-muted-foreground">
+              Verification code sent to
+            </p>
+            <p className="mt-2 text-sm font-semibold tracking-[0.16em] uppercase">
+              {maskEmail(email)}
+            </p>
+          </div>
+
+          <div className="grid gap-3">
+            <Label htmlFor="otp" className="text-sm font-medium">
+              Enter your 6-digit code
+            </Label>
+            <InputOTP
+              id="otp"
+              autoComplete="one-time-code"
+              className="w-full"
+              containerClassName="w-full"
+              disabled={isSubmitting}
               inputMode="numeric"
-              minLength={6}
+              maxLength={6}
+              onChange={setOtp}
+              pattern={REGEXP_ONLY_DIGITS}
+              required
               value={otp}
-              onChange={(event) => setOtp(event.target.value)}
-              className="h-10 rounded-md border border-border bg-background px-3 text-sm tracking-[0.2em] outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
-              placeholder="000000"
-            />
-          </label>
-          <Button
-            type="submit"
-            className="h-10 bg-primary text-primary-foreground hover:bg-primary/80"
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? <Loader2 className="size-4 animate-spin" /> : null}
-            Verify and continue
-          </Button>
-          <button
-            type="button"
-            className="text-left text-sm text-muted-foreground underline-offset-4 hover:underline"
-            onClick={() => {
-              setStep("email")
-              setOtp("")
-              setErrorMessage(null)
-            }}
-          >
-            Use a different email
-          </button>
+            >
+              <InputOTPGroup className="mx-auto flex w-fit gap-2 sm:gap-3">
+                <InputOTPSlot
+                  index={0}
+                  className="size-11 rounded-xl border text-base sm:size-12"
+                />
+                <InputOTPSlot
+                  index={1}
+                  className="size-11 rounded-xl border text-base sm:size-12"
+                />
+                <InputOTPSlot
+                  index={2}
+                  className="size-11 rounded-xl border text-base sm:size-12"
+                />
+                <InputOTPSlot
+                  index={3}
+                  className="size-11 rounded-xl border text-base sm:size-12"
+                />
+                <InputOTPSlot
+                  index={4}
+                  className="size-11 rounded-xl border text-base sm:size-12"
+                />
+                <InputOTPSlot
+                  index={5}
+                  className="size-11 rounded-xl border text-base sm:size-12"
+                />
+              </InputOTPGroup>
+            </InputOTP>
+          </div>
+
+          <div className="grid gap-3">
+            <Button
+              type="submit"
+              className="h-11 rounded-xl"
+              disabled={isSubmitting || otp.length !== 6}
+              size="lg"
+            >
+              {isSubmitting ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : null}
+              Verify and continue
+            </Button>
+            <button
+              type="button"
+              className="text-left text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              onClick={() => {
+                setStep("email")
+                setOtp("")
+                setErrorMessage(null)
+              }}
+            >
+              Use a different email
+            </button>
+          </div>
         </form>
       )}
 
       {errorMessage ? (
-        <p className="mt-4 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <p className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {errorMessage}
         </p>
       ) : null}

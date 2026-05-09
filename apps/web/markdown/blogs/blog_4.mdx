@@ -1,25 +1,81 @@
 ---
-title: Design Systems That Scale with Your Team
-excerpt: Design Systems That Scale with Your Team
-date: 2026-03-05
+title: Why pull_request_target Is Risky and When to Avoid It
+excerpt: pull_request_target can be useful, but it is one of the easiest GitHub Actions events to misuse. Learn when to avoid it and what to do instead.
+date: 2026-05-05
 coverImage: /images/blog/blog-img-4.webp
-author: Arlene McCoy
-detail: We create conversion-driven layouts and visual structures that turn visitors into customers while keeping your brand visually powerful.
-tag: Design
+author: action pin team
+detail: Understand the real risk behind pull_request_target and how to separate untrusted pull request code from privileged automation.
+tag: Pull Request Security
 ---
 
-### Editing Content
+`pull_request_target` exists for a reason. It allows workflows triggered by pull requests to run in the context of the base repository, which can be helpful for labeling, commenting, and other automation that needs higher trust.
 
-You can choose to set up different types of input fields depending on your content. For instance, a blog might have a title, a slug, and a long-form field for formatted content. These may be different for a product directory or a photo blog, where you may need to add an image field. To edit the fields each CMS item will have, click on any of the column titles. This will trigger a modal to add new fields, where you can also re-arrange the fields or modify or delete the existing ones.
+It is also one of the most common GitHub Actions security footguns.
 
-### Adding Content to the Canvas
+## Why it is dangerous
 
-After setting up the content, go back to the canvas. Your collections are accessible from the Insert menu. Open the Insert menu, navigate to the CMS Content section, and drag and drop your collection onto the canvas. This will add a special stack with layers connected to your data. From here, you can edit the visual properties on the right, just as you would do with a regular Stack.
+The danger is not the trigger alone. The danger is what teams do with it.
 
-### Add a Page with Content
+If a workflow triggered by `pull_request_target` checks out attacker-controlled code, executes scripts from the pull request, or mixes in secrets and write permissions, you can end up running privileged automation on untrusted input.
 
-If you wish to add a page instead that will automatically be populated with data from the CMS, navigate to the left panel. One you are in the Pages tab, click on the + button next to the CMS section. If you add the Index page, a page will be added with a list of all of the items in your collection. If you add the Detail page, you will be presented with a page with content from your individual items.
+That is the core issue.
 
-Note: If you chose to add the sample data, a new detail page called /blog will be added to your website, and you will find the stack of content added into the page for you.
+## The safe question to ask
 
-The detail page will display content pulled from the first entry of the collection by default. In order to preview other items in the collection, change the content by selecting a different item from the dropdown menu.
+Before using `pull_request_target`, ask:
+
+Do we need privileged repository context, or do we just need a pull request event?
+
+If the answer is “we only need tests, lint, or validation,” `pull_request` is usually the better option.
+
+## Reasonable uses
+
+There are cases where `pull_request_target` can make sense:
+
+- adding labels
+- posting comments
+- managing review routing
+- other metadata operations that do not execute pull request code
+
+The keyword is metadata. The moment the workflow begins interacting with attacker-controlled files or scripts, your risk model changes.
+
+## High-risk patterns
+
+Avoid combinations like:
+
+- `pull_request_target` plus `actions/checkout` of the pull request head
+- `pull_request_target` plus `run:` steps that execute repository scripts
+- `pull_request_target` plus secrets or cloud credentials
+- `pull_request_target` plus broad write permissions
+
+This is where a convenient automation pattern becomes a privileged execution path.
+
+## Safer alternatives
+
+### Use `pull_request` for untrusted code paths
+
+If a workflow needs to build, test, or analyze contributed code, run it in a lower-trust context.
+
+### Split workflows by trust boundary
+
+One workflow can validate code from contributors. Another can handle privileged repository actions after review or on trusted branches.
+
+### Minimize the steps in privileged workflows
+
+If `pull_request_target` is necessary, keep the workflow narrow. Avoid shell logic that processes contributor-controlled content, and do not fetch or execute code from the pull request unless you have a very clear isolation strategy.
+
+## What good review looks like
+
+When you review a workflow using `pull_request_target`, you should be able to answer:
+
+1. What exact job needs the trigger?
+2. Does it access secrets, tokens, or write scopes?
+3. Does it execute code, scripts, or files influenced by the pull request?
+
+If that answer chain is muddy, the workflow probably needs redesign.
+
+## Bottom line
+
+`pull_request_target` is not inherently wrong. It is simply more privileged than many teams realize.
+
+The safest pattern is to reserve it for narrow repository metadata operations and keep untrusted code execution on lower-trust events. That one boundary decision eliminates a surprising amount of GitHub workflow risk.

@@ -358,7 +358,7 @@ export function PoliciesTable({ policy }: { policy: OrgPolicy }) {
                   <Label>Auto-fix enabled</Label>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {selectedRow.autofixSupported
-                      ? "Allow ActionPin to include this rule in deterministic fix PRs."
+                      ? "Allow action pin to include this rule in deterministic fix PRs."
                       : "This rule does not support deterministic auto-fix."}
                   </p>
                 </div>
