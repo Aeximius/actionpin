@@ -2,7 +2,7 @@
   "name": "@workspace/typescript-config",
   "version": "0.0.0",
   "private": true,
-  "license": "PROPRIETARY",
+  "license": "AGPL-3.0-or-later",
   "scripts": {
     "build": "echo \"no build\"",
     "lint": "echo \"no lint\"",

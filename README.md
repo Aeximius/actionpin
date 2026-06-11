@@ -1,21 +1,35 @@
-# shadcn/ui monorepo template
+# ActionPin
 
-This is a Next.js monorepo template with shadcn/ui.
+ActionPin is a GitHub-native workflow hardening product for small engineering teams.
 
-## Adding components
+It helps teams scan GitHub Actions workflows, explain security risks, open remediation pull requests, and block unsafe workflow changes before they merge.
 
-To add components to your app, run the following command at the root of your `web` app:
+## Monorepo layout
+
+- `apps/web`: Next.js application
+- `apps/api`: API service
+- `apps/worker`: background jobs and GitHub processing
+- `packages/*`: shared libraries for billing, config, database access, queueing, rules, AI, and UI
+
+## Local development
+
+Requirements:
+
+- `node >= 20`
+- `pnpm 9`
+
+Common commands:
 
 ```bash
-pnpm dlx shadcn@latest add button -c apps/web
+pnpm install
+pnpm dev
+pnpm test
+pnpm lint
+pnpm typecheck
 ```
 
-This will place the ui components in the `packages/ui/src/components` directory.
+## License
 
-## Using components
+This project is licensed under the GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`). See [LICENSE](/Users/calin/Dev/ActionPin/LICENSE).
 
-To use the components in your app, import them from the `ui` package.
-
-```tsx
-import { Button } from "@workspace/ui/components/button";
-```
+If you modify ActionPin and make it available for users over a network, the AGPL requires you to offer the corresponding source code for that running version to those users.
