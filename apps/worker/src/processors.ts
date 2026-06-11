@@ -68,6 +68,7 @@ import {
 
 import { nextSeenFindingStatus } from "./finding-lifecycle.js"
 import type { DigestEmail, EmailSender } from "./email.js"
+import { renderWeeklyDigestEmail } from "./weekly-digest-email.js"
 
 type AppDb = ReturnType<typeof createDb>["db"]
 
@@ -968,7 +969,7 @@ export async function processDigestWeekly(
         aiConfig: dependencies.aiConfig,
       })
     : null
-  const digestEmail = buildWeeklyDigestEmail({
+  const digestEmail = await buildWeeklyDigestEmail({
     organizationContext,
     aiDigestMarkdown: aiDigest?.contentMarkdown ?? null,
   })
@@ -2546,7 +2547,7 @@ type WeeklyDigestEmail = DigestEmail & {
   sections: string[]
 }
 
-export function buildWeeklyDigestEmail({
+export async function buildWeeklyDigestEmail({
   aiDigestMarkdown,
   organizationContext,
 }: {
@@ -2561,68 +2562,21 @@ export function buildWeeklyDigestEmail({
     | "resolvedFindingsCount"
     | "topFindings"
   >
-}): WeeklyDigestEmail {
+}): Promise<WeeklyDigestEmail> {
   const sections = [
     "posture changes",
     "new findings",
     "resolved findings",
     "fix opportunities",
   ]
-  const topFindingLines =
-    organizationContext.topFindings.length > 0
-      ? organizationContext.topFindings.map(
-          (finding) =>
-            `- [${finding.severity}] ${finding.repository}:${finding.filePath} - ${finding.title}`
-        )
-      : ["- No open findings currently need attention."]
-  const summaryLines = [
-    `New open findings: ${organizationContext.newFindingsCount}`,
-    `Resolved findings: ${organizationContext.resolvedFindingsCount}`,
-    `Open fix PRs: ${organizationContext.openFixPrCount}`,
-  ]
-  const text = [
-    `${organizationContext.organizationName} weekly ActionPin digest`,
-    "",
-    ...summaryLines,
-    "",
-    "Top findings",
-    ...topFindingLines,
-    ...(aiDigestMarkdown ? ["", "AI summary", aiDigestMarkdown] : []),
-  ].join("\n")
-  const htmlTopFindings =
-    organizationContext.topFindings.length > 0
-      ? `<ul>${organizationContext.topFindings
-          .map(
-            (finding) =>
-              `<li><strong>${escapeHtml(finding.severity)}</strong> ${escapeHtml(
-                finding.repository
-              )}:${escapeHtml(finding.filePath)} - ${escapeHtml(
-                finding.title
-              )}</li>`
-          )
-          .join("")}</ul>`
-      : "<p>No open findings currently need attention.</p>"
-  const html = `
-    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #20241f;">
-      <h1 style="font-size: 20px; margin: 0 0 16px;">${escapeHtml(
-        organizationContext.organizationName
-      )} weekly ActionPin digest</h1>
-      <ul>
-        <li>New open findings: ${organizationContext.newFindingsCount}</li>
-        <li>Resolved findings: ${organizationContext.resolvedFindingsCount}</li>
-        <li>Open fix PRs: ${organizationContext.openFixPrCount}</li>
-      </ul>
-      <h2 style="font-size: 16px; margin: 24px 0 8px;">Top findings</h2>
-      ${htmlTopFindings}
-      ${
-        aiDigestMarkdown
-          ? `<h2 style="font-size: 16px; margin: 24px 0 8px;">AI summary</h2><p>${escapeHtml(
-              aiDigestMarkdown
-            ).replaceAll("\n", "<br />")}</p>`
-          : ""
-      }
-    </div>
-  `
+  const { html, text } = await renderWeeklyDigestEmail({
+    aiDigestMarkdown,
+    newFindingsCount: organizationContext.newFindingsCount,
+    openFixPrCount: organizationContext.openFixPrCount,
+    organizationName: organizationContext.organizationName,
+    resolvedFindingsCount: organizationContext.resolvedFindingsCount,
+    topFindings: organizationContext.topFindings,
+  })
 
   return {
     html,
@@ -2642,15 +2596,6 @@ function normalizeEmailRecipients(recipients: string[]) {
         .filter((recipient) => recipient.length > 0)
     )
   )
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
 }
 
 function getIsoWeek(date: Date) {

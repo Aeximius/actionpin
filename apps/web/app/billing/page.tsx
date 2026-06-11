@@ -22,7 +22,10 @@ import type { BillingPlan, BillingStatus } from "@workspace/types"
 import { AppShell } from "../components/app-shell"
 import { PageHeader } from "../components/ui-blocks"
 import { getBillingStatusMeta } from "../lib/billing-status"
-import { getBillingData } from "../lib/data-access"
+import {
+  getBillingData,
+  reconcileBillingCheckoutSession,
+} from "../lib/data-access"
 import { requireWorkspaceSession } from "../lib/server-session"
 import { buildNoIndexMetadata } from "../site-metadata"
 
@@ -32,8 +35,38 @@ export const metadata = buildNoIndexMetadata({
     "Manage your action pin subscription, repository limits, billing history, and payment state.",
 })
 
-export default async function BillingPage() {
+export default async function BillingPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{
+    cancellation?: string | string[]
+    checkout?: string | string[]
+    session_id?: string | string[]
+  }>
+}) {
   const session = await requireWorkspaceSession("/billing")
+  const resolvedSearchParams = await searchParams
+  const stripeCheckoutSessionId = getSingleSearchParam(
+    resolvedSearchParams?.session_id
+  )
+
+  if (
+    getSingleSearchParam(resolvedSearchParams?.checkout) === "success" &&
+    stripeCheckoutSessionId
+  ) {
+    try {
+      await reconcileBillingCheckoutSession({
+        stripeCheckoutSessionId,
+        userEmail: session.user.email,
+      })
+    } catch (error) {
+      console.warn("Stripe checkout session reconciliation failed", {
+        error: error instanceof Error ? error.message : "Unknown error",
+        stripeCheckoutSessionId,
+      })
+    }
+  }
+
   const billing = await getBillingData(session.user.email)
 
   if (!billing) {
@@ -56,6 +89,14 @@ export default async function BillingPage() {
         description="Manage your subscription, view payment history, and update billing details in one place."
       />
 
+      {getSingleSearchParam(resolvedSearchParams?.cancellation) ===
+      "scheduled" ? (
+        <div className="mt-6 rounded-md border border-primary/20 bg-primary/10 px-4 py-3 text-sm text-primary">
+          Your subscription is scheduled to cancel at the end of the current
+          billing period.
+        </div>
+      ) : null}
+
       <section className="mt-6">
         <h2 className="text-lg font-semibold text-foreground">
           Subscription overview
@@ -63,8 +104,14 @@ export default async function BillingPage() {
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <CurrentPlanCard
             billingStatus={billing.billingStatus}
+            canCancelSubscription={billing.canCancelSubscription}
             canManageBilling={billing.canManageBilling}
+            currentPeriodEnd={billing.currentPeriodEnd}
             plan={billing.plan}
+            subscriptionCancelAt={billing.subscriptionCancelAt}
+            subscriptionCancelAtPeriodEnd={
+              billing.subscriptionCancelAtPeriodEnd
+            }
           />
           <UsageSummaryCard
             items={[
@@ -153,16 +200,29 @@ export default async function BillingPage() {
   )
 }
 
+function getSingleSearchParam(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value
+}
+
 function CurrentPlanCard({
   billingStatus,
+  canCancelSubscription,
   canManageBilling,
+  currentPeriodEnd,
   plan,
+  subscriptionCancelAt,
+  subscriptionCancelAtPeriodEnd,
 }: {
   billingStatus: BillingStatus
+  canCancelSubscription: boolean
   canManageBilling: boolean
+  currentPeriodEnd: Date | null
   plan: BillingPlan
+  subscriptionCancelAt: Date | null
+  subscriptionCancelAtPeriodEnd: boolean
 }) {
   const statusMeta = getBillingStatusMeta(billingStatus)
+  const paidAccessEnd = subscriptionCancelAt ?? currentPeriodEnd
 
   return (
     <article className="rounded-md border border-border bg-card p-5 text-card-foreground shadow-sm">
@@ -181,21 +241,49 @@ function CurrentPlanCard({
           <p className="mt-2 max-w-md text-sm text-muted-foreground">
             {statusMeta.description}
           </p>
+          {subscriptionCancelAtPeriodEnd && paidAccessEnd ? (
+            <p className="mt-3 max-w-md rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground">
+              Paid access remains active until{" "}
+              {formatBillingDate(paidAccessEnd)}.
+            </p>
+          ) : null}
         </div>
-        {canManageBilling ? (
-          <form action="/api/billing/portal" method="post">
-            <Button className="w-full sm:w-auto" size="app" type="submit">
-              Upgrade
+        <div className="flex w-full flex-col gap-2 sm:w-auto">
+          {canManageBilling ? (
+            <form action="/api/billing/portal" method="post">
+              <Button className="w-full" size="app" type="submit">
+                Manage billing
+                <Rocket className="size-4" />
+              </Button>
+            </form>
+          ) : (
+            <Button className="w-full" disabled size="app" type="button">
+              Manage billing
               <Rocket className="size-4" />
             </Button>
-          </form>
-        ) : (
-          <Button className="w-full sm:w-auto" disabled size="app" type="button">
-            Upgrade
-            <Rocket className="size-4" />
-          </Button>
-        )}
+          )}
+          {canCancelSubscription ? (
+            <form action="/api/billing/cancel" method="post">
+              <Button
+                className="w-full"
+                size="app"
+                type="submit"
+                variant="destructive"
+              >
+                Cancel at period end
+                <XCircle className="size-4" />
+              </Button>
+            </form>
+          ) : null}
+        </div>
       </div>
+      {canCancelSubscription && currentPeriodEnd ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          Cancellation keeps the subscription active until{" "}
+          {formatBillingDate(currentPeriodEnd)}. No refunds are issued for the
+          current billing cycle.
+        </p>
+      ) : null}
     </article>
   )
 }
@@ -304,4 +392,11 @@ function formatLimitUsage(value: number, limit: number | null) {
 
 function formatPlanLabel(plan: BillingPlan) {
   return `${plan[0]?.toUpperCase() ?? ""}${plan.slice(1)} Plan`
+}
+
+function formatBillingDate(value: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(value)
 }

@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@react-email/components": "^1.0.12",
+    "@react-email/render": "^2.0.8",
     "@workspace/ai": "workspace:*",
     "@workspace/config": "workspace:*",
     "@workspace/db": "workspace:*",
@@ -20,11 +22,15 @@
     "@workspace/rules-engine": "workspace:*",
     "@workspace/types": "workspace:*",
     "bullmq": "^5.66.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "resend": "^6.7.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^25.1.0",
+    "@types/react": "^19.2.10",
+    "@types/react-dom": "^19.2.3",
     "@workspace/eslint-config": "workspace:*",
     "@workspace/typescript-config": "workspace:*",
     "typescript": "^5.9.3",

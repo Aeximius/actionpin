@@ -18,7 +18,7 @@ const nextConfig = {
       },
     ],
   },
-  transpilePackages: ["@workspace/db", "@workspace/ui"],
+  transpilePackages: ["@workspace/billing", "@workspace/db", "@workspace/ui"],
 }
 
 export default nextConfig

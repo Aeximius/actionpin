@@ -19,11 +19,18 @@ import {
   repositories,
   scans,
   sql,
+  stripeWebhookEvents,
   subscriptions,
   users,
   workflows,
 } from "@workspace/db"
 import Stripe from "stripe"
+import {
+  chooseCanonicalSubscriptionState,
+  getStripeSubscriptionSyncInput,
+  isStripeEventStale,
+  readStripeId,
+} from "@workspace/billing"
 import {
   buildAiSourceKey,
   evaluateAiAvailability,
@@ -78,6 +85,10 @@ type AppDbGlobal = typeof globalThis & {
   actionPinAppDb?: ReturnType<typeof createDb>
   actionPinStripe?: Stripe
 }
+
+type AppDb = ReturnType<typeof getAppDb>
+type AppTransaction = Parameters<Parameters<AppDb["transaction"]>[0]>[0]
+type AppDbExecutor = AppDb | AppTransaction
 
 type MembershipRole = "owner" | "admin" | "viewer"
 
@@ -1347,7 +1358,10 @@ export async function getBillingData(userEmail: string) {
     return null
   }
 
-  const repositoryRows = await getOrganizationRepositories(organization.id)
+  const [repositoryRows, currentSubscription] = await Promise.all([
+    getOrganizationRepositories(organization.id),
+    getCurrentBillingSubscription(organization.id),
+  ])
   const activeRepositoryRows = repositoryRows.filter(
     (repository) => !repository.isArchived && !repository.isDisabled
   )
@@ -1379,9 +1393,298 @@ export async function getBillingData(userEmail: string) {
       getStripeClient() &&
       isBillingManagerRole(organization.membershipRole)
     ),
+    canCancelSubscription: Boolean(
+      currentSubscription &&
+      !currentSubscription.cancelAtPeriodEnd &&
+      getStripeClient() &&
+      isBillingManagerRole(organization.membershipRole) &&
+      shouldUseBillingPortalForCheckout(currentSubscription.status)
+    ),
+    currentPeriodEnd: currentSubscription?.currentPeriodEnd ?? null,
+    subscriptionCancelAt: currentSubscription?.cancelAt ?? null,
+    subscriptionCancelAtPeriodEnd:
+      currentSubscription?.cancelAtPeriodEnd ?? false,
     paymentHistoryAvailable: paymentHistory.isAvailable,
     paymentHistory: paymentHistory.payments,
   }
+}
+
+export async function reconcileBillingCheckoutSession({
+  stripeCheckoutSessionId,
+  userEmail,
+}: {
+  stripeCheckoutSessionId: string
+  userEmail: string
+}) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return
+  }
+
+  const stripe = getStripeClient()
+
+  if (!stripe) {
+    return
+  }
+
+  const session = await stripe.checkout.sessions.retrieve(
+    stripeCheckoutSessionId,
+    {
+      expand: ["subscription"],
+    }
+  )
+  const sessionOrganizationId =
+    session.client_reference_id ?? session.metadata?.organizationId ?? null
+
+  if (sessionOrganizationId !== organization.id) {
+    console.warn(
+      "Skipping Stripe checkout reconciliation for another workspace",
+      {
+        organizationId: organization.id,
+        sessionOrganizationId,
+        stripeCheckoutSessionId,
+      }
+    )
+    return
+  }
+
+  const subscription =
+    typeof session.subscription === "string"
+      ? await stripe.subscriptions.retrieve(session.subscription)
+      : session.subscription
+
+  if (!subscription) {
+    console.warn(
+      "Skipping Stripe checkout reconciliation without subscription",
+      {
+        stripeCheckoutSessionId,
+      }
+    )
+    return
+  }
+
+  await syncStripeSubscription({
+    db: getAppDb(),
+    eventCreatedAt: null,
+    subscription,
+  })
+}
+
+export async function processStripeWebhookEvent(event: Stripe.Event) {
+  const stripe = getStripeClient()
+
+  if (!stripe) {
+    throw new Error("Stripe is not configured")
+  }
+
+  const db = getAppDb()
+  const eventCreatedAt = new Date(event.created * 1000)
+
+  return db.transaction(async (tx) => {
+    const [processedEvent] = await tx
+      .insert(stripeWebhookEvents)
+      .values({
+        id: event.id,
+        eventType: event.type,
+        stripeCreatedAt: eventCreatedAt,
+      })
+      .onConflictDoNothing()
+      .returning({ id: stripeWebhookEvents.id })
+
+    if (!processedEvent) {
+      return { duplicate: true }
+    }
+
+    if (event.type === "checkout.session.completed") {
+      const session = event.data.object as Stripe.Checkout.Session
+      const subscriptionId = readStripeId(session.subscription)
+
+      if (subscriptionId) {
+        const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+
+        await syncStripeSubscription({
+          db: tx,
+          eventCreatedAt,
+          subscription,
+        })
+      }
+    }
+
+    if (
+      event.type === "customer.subscription.created" ||
+      event.type === "customer.subscription.updated" ||
+      event.type === "customer.subscription.deleted"
+    ) {
+      await syncStripeSubscription({
+        db: tx,
+        eventCreatedAt,
+        subscription: event.data.object as Stripe.Subscription,
+      })
+    }
+
+    return { duplicate: false }
+  })
+}
+
+async function syncStripeSubscription({
+  db,
+  eventCreatedAt,
+  subscription,
+}: {
+  db: AppDbExecutor
+  eventCreatedAt: Date | null
+  subscription: Stripe.Subscription
+}) {
+  const syncInput = getStripeSubscriptionSyncInput(subscription)
+
+  if (!syncInput) {
+    console.warn(
+      "Skipping Stripe subscription sync for unrelated subscription",
+      {
+        stripeSubscriptionId: subscription.id,
+      }
+    )
+    return
+  }
+
+  const [existingSubscription] = await db
+    .select({
+      lastStripeEventCreatedAt: subscriptions.lastStripeEventCreatedAt,
+    })
+    .from(subscriptions)
+    .where(
+      eq(subscriptions.stripeSubscriptionId, syncInput.stripeSubscriptionId)
+    )
+    .limit(1)
+
+  if (
+    eventCreatedAt &&
+    isStripeEventStale({
+      incomingEventCreatedAt: eventCreatedAt,
+      lastEventCreatedAt:
+        existingSubscription?.lastStripeEventCreatedAt ?? null,
+    })
+  ) {
+    console.warn("Skipping stale Stripe subscription event", {
+      incomingEventCreatedAt: eventCreatedAt,
+      lastStripeEventCreatedAt: existingSubscription?.lastStripeEventCreatedAt,
+      stripeSubscriptionId: syncInput.stripeSubscriptionId,
+    })
+    return
+  }
+
+  await db
+    .insert(subscriptions)
+    .values({
+      organizationId: syncInput.organizationId,
+      stripeCustomerId: syncInput.stripeCustomerId,
+      stripeSubscriptionId: syncInput.stripeSubscriptionId,
+      stripeProductId: syncInput.stripeProductId,
+      stripePriceId: syncInput.stripePriceId,
+      plan: syncInput.plan,
+      status: syncInput.status,
+      cancelAt: syncInput.cancelAt,
+      cancelAtPeriodEnd: syncInput.cancelAtPeriodEnd,
+      currentPeriodEnd: syncInput.currentPeriodEnd,
+      lastStripeEventCreatedAt: eventCreatedAt,
+    })
+    .onConflictDoUpdate({
+      target: subscriptions.stripeSubscriptionId,
+      set: {
+        organizationId: syncInput.organizationId,
+        stripeCustomerId: syncInput.stripeCustomerId,
+        stripeProductId: syncInput.stripeProductId,
+        stripePriceId: syncInput.stripePriceId,
+        plan: syncInput.plan,
+        status: syncInput.status,
+        cancelAt: syncInput.cancelAt,
+        cancelAtPeriodEnd: syncInput.cancelAtPeriodEnd,
+        currentPeriodEnd: syncInput.currentPeriodEnd,
+        lastStripeEventCreatedAt:
+          eventCreatedAt ??
+          existingSubscription?.lastStripeEventCreatedAt ??
+          null,
+        updatedAt: sql`now()`,
+      },
+    })
+
+  const subscriptionRows = await db
+    .select({
+      createdAt: subscriptions.createdAt,
+      currentPeriodEnd: subscriptions.currentPeriodEnd,
+      lastStripeEventCreatedAt: subscriptions.lastStripeEventCreatedAt,
+      plan: subscriptions.plan,
+      status: subscriptions.status,
+    })
+    .from(subscriptions)
+    .where(eq(subscriptions.organizationId, syncInput.organizationId))
+
+  const canonicalSubscription =
+    chooseCanonicalSubscriptionState(subscriptionRows)
+
+  await db
+    .update(organizations)
+    .set({
+      plan: canonicalSubscription.plan,
+      billingStatus: canonicalSubscription.billingStatus,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(organizations.id, syncInput.organizationId))
+
+  await updateOrganizationRepositoryEntitlements({
+    billingStatus: canonicalSubscription.billingStatus,
+    db,
+    organizationId: syncInput.organizationId,
+    plan: canonicalSubscription.plan,
+  })
+}
+
+async function updateOrganizationRepositoryEntitlements({
+  billingStatus,
+  db,
+  organizationId,
+  plan,
+}: {
+  billingStatus: BillingStatus
+  db: AppDbExecutor
+  organizationId: string
+  plan: BillingPlan
+}) {
+  const repositoryRows = await db
+    .select({
+      id: repositories.id,
+      isPrivate: repositories.isPrivate,
+    })
+    .from(repositories)
+    .where(
+      and(
+        eq(repositories.organizationId, organizationId),
+        eq(repositories.isArchived, false),
+        eq(repositories.isDisabled, false)
+      )
+    )
+    .orderBy(asc(repositories.fullName))
+  const planSelection = selectPlanEligibleRepositories({
+    billingStatus,
+    plan,
+    repositories: repositoryRows,
+  })
+  const eligibleRepositoryIdSet = new Set(
+    planSelection.eligibleRepositories.map((repository) => repository.id)
+  )
+
+  await Promise.all(
+    repositoryRows.map((repository) =>
+      db
+        .update(repositories)
+        .set({
+          scanEnabled: eligibleRepositoryIdSet.has(repository.id),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(repositories.id, repository.id))
+    )
+  )
 }
 
 export async function createBillingPortalUrl(userEmail: string) {
@@ -1405,6 +1708,63 @@ export async function createBillingPortalUrl(userEmail: string) {
   }
 
   return createBillingPortalSessionUrl(stripe, stripeCustomerId)
+}
+
+export async function cancelBillingSubscription(userEmail: string) {
+  const organization = await getCurrentOrganization(userEmail)
+
+  if (!organization) {
+    return null
+  }
+
+  if (!isBillingManagerRole(organization.membershipRole)) {
+    throw new BillingAuthorizationError()
+  }
+
+  const stripe = getStripeClient()
+
+  if (!stripe) {
+    return null
+  }
+
+  const subscription = await getCurrentBillingSubscription(organization.id)
+
+  if (
+    !subscription ||
+    !shouldUseBillingPortalForCheckout(subscription.status)
+  ) {
+    return null
+  }
+
+  if (subscription.cancelAtPeriodEnd) {
+    return {
+      alreadyScheduled: true,
+      currentPeriodEnd: subscription.currentPeriodEnd,
+    }
+  }
+
+  const updatedSubscription = await stripe.subscriptions.update(
+    subscription.stripeSubscriptionId,
+    {
+      cancel_at_period_end: true,
+    }
+  )
+
+  await syncStripeSubscription({
+    db: getAppDb(),
+    eventCreatedAt: null,
+    subscription: updatedSubscription,
+  })
+
+  const syncInput = getStripeSubscriptionSyncInput(updatedSubscription)
+
+  return {
+    alreadyScheduled: false,
+    currentPeriodEnd:
+      syncInput?.cancelAt ??
+      syncInput?.currentPeriodEnd ??
+      subscription.currentPeriodEnd,
+  }
 }
 
 export async function createBillingCheckoutUrl({
@@ -1473,6 +1833,33 @@ export async function createBillingCheckoutUrl({
   )
 
   return session.url
+}
+
+async function getCurrentBillingSubscription(organizationId: string) {
+  const [subscription] = await getAppDb()
+    .select({
+      cancelAt: subscriptions.cancelAt,
+      cancelAtPeriodEnd: subscriptions.cancelAtPeriodEnd,
+      currentPeriodEnd: subscriptions.currentPeriodEnd,
+      plan: subscriptions.plan,
+      status: subscriptions.status,
+      stripeCustomerId: subscriptions.stripeCustomerId,
+      stripeSubscriptionId: subscriptions.stripeSubscriptionId,
+    })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.organizationId, organizationId),
+        inArray(subscriptions.status, ["active", "trialing", "past_due"])
+      )
+    )
+    .orderBy(
+      desc(subscriptions.currentPeriodEnd),
+      desc(subscriptions.updatedAt)
+    )
+    .limit(1)
+
+  return subscription ?? null
 }
 
 async function createBillingPortalSessionUrl(

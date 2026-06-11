@@ -1,6 +1,5 @@
 "use client"
 
-import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { ArrowRight, CheckCircle2 } from "lucide-react"
 import * as React from "react"
@@ -191,13 +190,28 @@ function PricingCta({
     )
   }
 
+  const checkoutAction = getCheckoutAction(href)
+
   return (
-    <Button asChild className={className} size="app" variant={variant}>
-      <Link href={href} prefetch={false}>
+    <form action={checkoutAction.href} method="post" className={className}>
+      <input type="hidden" name="plan" value={checkoutAction.plan} />
+      <input type="hidden" name="interval" value={checkoutAction.interval} />
+      <Button className={className} size="app" type="submit" variant={variant}>
         {children}
-      </Link>
-    </Button>
+      </Button>
+    </form>
   )
+}
+
+function getCheckoutAction(href: string) {
+  const [, queryString = ""] = href.split("?")
+  const params = new URLSearchParams(queryString)
+
+  return {
+    href,
+    interval: params.get("interval") ?? "",
+    plan: params.get("plan") ?? "",
+  }
 }
 
 function PlanMark({ squareCount }: { squareCount: 1 | 2 | 3 | 4 }) {

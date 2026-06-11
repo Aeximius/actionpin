@@ -43,6 +43,13 @@
       "when": 1710000005000,
       "tag": "0005_stripe_billing_safety",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1710000006000,
+      "tag": "0006_subscription_cancellation_emails",
+      "breakpoints": true
     }
   ]
 }

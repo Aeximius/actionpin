@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 
 export const siteName = "action pin"
 export const siteUrl = process.env.APP_URL ?? "https://actionpin.dev"
+export const repositoryUrl = "https://github.com/Aeximius/actionpin"
 export const defaultTitle =
   "GitHub Actions Security Scanner & Hardening for Small Teams"
 export const defaultDescription =
