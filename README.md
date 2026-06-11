@@ -1,8 +1,23 @@
+<p align="center">
+  <img src="apps/web/public/logos/actionpin_logo.svg" alt="ActionPin logo" width="220">
+</p>
+
+<p align="center">
+  <strong>Try the hosted product:</strong>
+  <a href="https://actionpin.dev/">actionpin.dev</a>
+</p>
+
 # ActionPin
 
 ActionPin is a GitHub-native security product for GitHub Actions workflows.
 
 It helps small engineering teams discover risky workflow patterns, review findings in a shared dashboard, open remediation pull requests, and block unsafe workflow changes before they merge.
+
+## Try it first
+
+The fastest way to evaluate ActionPin is the hosted version at [actionpin.dev](https://actionpin.dev/).
+
+If you want to scan repositories without deploying the stack yourself, start there. The self-hosting and deployment instructions below are for teams that specifically want to run their own instance.
 
 ## What it does
 
