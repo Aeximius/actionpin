@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next"
 
 import { getBlogPosts } from "./blogs/blog-posts"
+import { getLegalDocuments } from "./legal/legal-documents"
 import { siteUrl } from "./site-metadata"
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -33,5 +34,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.7,
   }))
 
-  return [...staticRoutes, ...blogRoutes]
+  const legalRoutes = getLegalDocuments().map((document) => ({
+    url: new URL(document.path, siteUrl).toString(),
+    lastModified: now,
+    changeFrequency: "yearly" as const,
+    priority: 0.4,
+  }))
+
+  return [...staticRoutes, ...blogRoutes, ...legalRoutes]
 }

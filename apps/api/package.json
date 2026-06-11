@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@hono/zod-validator": "^0.7.5",
+    "@workspace/billing": "workspace:*",
     "@workspace/config": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/github": "workspace:*",

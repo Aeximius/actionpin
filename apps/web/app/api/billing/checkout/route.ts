@@ -14,9 +14,22 @@ import {
   isPricingInterval,
 } from "../../../pricing/pricing-config"
 
-export async function GET(request: NextRequest) {
-  const plan = getPricingPlan(request.nextUrl.searchParams.get("plan"))
-  const interval = request.nextUrl.searchParams.get("interval")
+export async function GET() {
+  return NextResponse.json(
+    { error: "Use POST when creating a Stripe Checkout Session" },
+    { status: 405 }
+  )
+}
+
+export async function POST(request: NextRequest) {
+  const formData = await request.formData()
+  const plan = getPricingPlan(
+    readFormValue(formData.get("plan")) ??
+      request.nextUrl.searchParams.get("plan")
+  )
+  const interval =
+    readFormValue(formData.get("interval")) ??
+    request.nextUrl.searchParams.get("interval")
 
   if (!plan || !isPricingInterval(interval)) {
     return NextResponse.json(
@@ -91,4 +104,8 @@ export async function GET(request: NextRequest) {
       new URL("/pricing?checkout=unavailable", request.url)
     )
   }
+}
+
+function readFormValue(value: FormDataEntryValue | null) {
+  return typeof value === "string" ? value : null
 }

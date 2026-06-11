@@ -3,6 +3,7 @@
   "ui": "tui",
   "globalEnv": [
     "APP_URL",
+    "ACTIONPIN_API_BASE_URL",
     "BETTER_AUTH_SECRET",
     "BETTER_AUTH_URL",
     "DATABASE_URL",

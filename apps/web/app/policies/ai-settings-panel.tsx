@@ -1,6 +1,5 @@
 "use client"
 
-import Link from "next/link"
 import { useState, useTransition } from "react"
 import { CheckCircle2, RefreshCw, ShieldCheck, Sparkles } from "lucide-react"
 
@@ -157,11 +156,13 @@ export function AiSettingsPanel({
             >
               Maybe later
             </Button>
-            <Button asChild size="app">
-              <Link href="/api/billing/checkout?plan=starter&interval=monthly">
+            <form action="/api/billing/checkout" method="post">
+              <input type="hidden" name="plan" value="starter" />
+              <input type="hidden" name="interval" value="monthly" />
+              <Button size="app" type="submit">
                 Upgrade to Starter
-              </Link>
-            </Button>
+              </Button>
+            </form>
           </DialogFooter>
         </DialogContent>
       </Dialog>

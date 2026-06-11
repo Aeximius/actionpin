@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono"
 import { logger } from "hono/logger"
 import { timingSafeEqual } from "node:crypto"
+import { Resend } from "resend"
 import Stripe from "stripe"
 import { z } from "zod"
 
@@ -10,12 +11,24 @@ import {
   parseStripeWebhookEnvOrThrow,
 } from "@workspace/config"
 import {
+  chooseCanonicalSubscriptionState,
+  formatBillingPlanLabel,
+  getStripeSubscriptionSyncInput,
+  isStripeEventStale,
+  readStripeId,
+  renderBillingEmailContent,
+  type BillingEmailEventType,
+} from "@workspace/billing"
+import {
   and,
   asc,
+  billingEmailEvents,
   createDb,
   eq,
   findings as dbFindings,
+  inArray,
   installations,
+  organizationMemberships,
   or,
   organizations,
   repositories,
@@ -23,6 +36,7 @@ import {
   sql,
   stripeWebhookEvents,
   subscriptions,
+  users,
 } from "@workspace/db"
 import { verifyWebhookSignature } from "@workspace/github"
 import {
@@ -50,17 +64,18 @@ import {
   demoOrgSummary,
   demoRepositories,
 } from "./demo-data.js"
-import {
-  chooseCanonicalSubscriptionState,
-  getStripeSubscriptionSyncInput,
-  isStripeEventStale,
-  readStripeId,
-} from "./billing.js"
 
 const app = new Hono()
 
 type ApiDbGlobal = typeof globalThis & {
   actionPinApiDb?: ReturnType<typeof createDb>
+  actionPinApiResend?: Resend
+}
+
+type BillingNotification = {
+  eventType: BillingEmailEventType
+  fallbackRecipientEmail: string | null
+  subscription: Stripe.Subscription
 }
 
 function getApiDb(databaseUrl: string) {
@@ -68,6 +83,13 @@ function getApiDb(databaseUrl: string) {
 
   globalForDb.actionPinApiDb ??= createDb(databaseUrl)
   return globalForDb.actionPinApiDb.db
+}
+
+function getResendClient(resendApiKey: string) {
+  const globalForResend = globalThis as ApiDbGlobal
+
+  globalForResend.actionPinApiResend ??= new Resend(resendApiKey)
+  return globalForResend.actionPinApiResend
 }
 
 function isUuid(value: string) {
@@ -184,6 +206,8 @@ async function syncStripeSubscription({
       stripePriceId: syncInput.stripePriceId,
       plan: syncInput.plan,
       status: syncInput.status,
+      cancelAt: syncInput.cancelAt,
+      cancelAtPeriodEnd: syncInput.cancelAtPeriodEnd,
       currentPeriodEnd: syncInput.currentPeriodEnd,
       lastStripeEventCreatedAt: eventCreatedAt,
     })
@@ -196,6 +220,8 @@ async function syncStripeSubscription({
         stripePriceId: syncInput.stripePriceId,
         plan: syncInput.plan,
         status: syncInput.status,
+        cancelAt: syncInput.cancelAt,
+        cancelAtPeriodEnd: syncInput.cancelAtPeriodEnd,
         currentPeriodEnd: syncInput.currentPeriodEnd,
         lastStripeEventCreatedAt: eventCreatedAt,
         updatedAt: sql`now()`,
@@ -231,6 +257,239 @@ async function syncStripeSubscription({
     plan: canonicalSubscription.plan,
     billingStatus: canonicalSubscription.billingStatus,
   })
+}
+
+async function sendBillingNotification({
+  appUrl,
+  db,
+  emailFrom,
+  notification,
+  resendApiKey,
+}: {
+  appUrl: string
+  db: ApiDb
+  emailFrom: string
+  notification: BillingNotification
+  resendApiKey: string
+}) {
+  const syncInput = getStripeSubscriptionSyncInput(notification.subscription)
+
+  if (!syncInput) {
+    return
+  }
+
+  const recipientEmail =
+    notification.fallbackRecipientEmail ??
+    (await getBillingManagerRecipientEmail(db, syncInput.organizationId))
+
+  if (!recipientEmail) {
+    console.warn("Skipping billing email without a recipient", {
+      eventType: notification.eventType,
+      organizationId: syncInput.organizationId,
+      stripeSubscriptionId: syncInput.stripeSubscriptionId,
+    })
+    return
+  }
+
+  const emailEvent = await reserveBillingEmailEvent({
+    db,
+    eventType: notification.eventType,
+    organizationId: syncInput.organizationId,
+    recipientEmail,
+    stripeSubscriptionId: syncInput.stripeSubscriptionId,
+  })
+
+  if (!emailEvent) {
+    return
+  }
+
+  try {
+    const organizationName = await getOrganizationDisplayName(
+      db,
+      syncInput.organizationId
+    )
+    const { html, subject, text } = await renderBillingEmailContent({
+      details: {
+        actionUrl: `${appUrl}/billing`,
+        amountLabel: getSubscriptionAmountLabel(notification.subscription),
+        currentPeriodEnd:
+          notification.eventType === "cancellation_confirmation"
+            ? (syncInput.cancelAt ?? syncInput.currentPeriodEnd)
+            : syncInput.currentPeriodEnd,
+        intervalLabel: getSubscriptionIntervalLabel(notification.subscription),
+        organizationName,
+        planLabel: formatBillingPlanLabel(syncInput.plan),
+      },
+      eventType: notification.eventType,
+    })
+    const { error } = await getResendClient(resendApiKey).emails.send({
+      from: emailFrom,
+      to: recipientEmail,
+      subject,
+      text,
+      html,
+      tags: [
+        { name: "category", value: "billing" },
+        { name: "billing_event", value: notification.eventType },
+      ],
+    })
+
+    if (error) {
+      throw new Error(error.message)
+    }
+
+    await db
+      .update(billingEmailEvents)
+      .set({
+        status: "sent",
+        sentAt: sql`now()`,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(billingEmailEvents.id, emailEvent.id))
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown billing email error"
+
+    await db
+      .update(billingEmailEvents)
+      .set({
+        status: "failed",
+        errorMessage: errorMessage.slice(0, 1000),
+        updatedAt: sql`now()`,
+      })
+      .where(eq(billingEmailEvents.id, emailEvent.id))
+
+    console.error("Billing email delivery failed", {
+      error: errorMessage,
+      eventType: notification.eventType,
+      recipientEmail,
+      stripeSubscriptionId: syncInput.stripeSubscriptionId,
+    })
+  }
+}
+
+async function reserveBillingEmailEvent({
+  db,
+  eventType,
+  organizationId,
+  recipientEmail,
+  stripeSubscriptionId,
+}: {
+  db: ApiDb
+  eventType: BillingEmailEventType
+  organizationId: string
+  recipientEmail: string
+  stripeSubscriptionId: string
+}) {
+  const [insertedEvent] = await db
+    .insert(billingEmailEvents)
+    .values({
+      organizationId,
+      stripeSubscriptionId,
+      eventType,
+      sentTo: recipientEmail,
+      status: "pending",
+    })
+    .onConflictDoNothing()
+    .returning({ id: billingEmailEvents.id })
+
+  if (insertedEvent) {
+    return insertedEvent
+  }
+
+  const [existingEvent] = await db
+    .select({
+      id: billingEmailEvents.id,
+      status: billingEmailEvents.status,
+    })
+    .from(billingEmailEvents)
+    .where(
+      and(
+        eq(billingEmailEvents.stripeSubscriptionId, stripeSubscriptionId),
+        eq(billingEmailEvents.eventType, eventType)
+      )
+    )
+    .limit(1)
+
+  if (existingEvent?.status !== "failed") {
+    return null
+  }
+
+  const [retryEvent] = await db
+    .update(billingEmailEvents)
+    .set({
+      errorMessage: null,
+      sentTo: recipientEmail,
+      status: "pending",
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(billingEmailEvents.id, existingEvent.id),
+        eq(billingEmailEvents.status, "failed")
+      )
+    )
+    .returning({ id: billingEmailEvents.id })
+
+  return retryEvent ?? null
+}
+
+async function getOrganizationDisplayName(db: ApiDb, organizationId: string) {
+  const [organization] = await db
+    .select({ displayName: organizations.displayName })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1)
+
+  return organization?.displayName ?? "your workspace"
+}
+
+async function getBillingManagerRecipientEmail(
+  db: ApiDb,
+  organizationId: string
+) {
+  const [billingManager] = await db
+    .select({ email: users.email })
+    .from(organizationMemberships)
+    .innerJoin(users, eq(organizationMemberships.userId, users.id))
+    .where(
+      and(
+        eq(organizationMemberships.organizationId, organizationId),
+        inArray(organizationMemberships.role, ["owner", "admin"])
+      )
+    )
+    .orderBy(asc(users.email))
+    .limit(1)
+
+  return billingManager?.email ?? null
+}
+
+function getSubscriptionAmountLabel(subscription: Stripe.Subscription) {
+  const price = subscription.items.data[0]?.price
+  const amount = price?.unit_amount
+
+  if (!price || amount === null || amount === undefined) {
+    return null
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    currency: price.currency.toUpperCase(),
+    style: "currency",
+  }).format(amount / 100)
+}
+
+function getSubscriptionIntervalLabel(subscription: Stripe.Subscription) {
+  const recurring = subscription.items.data[0]?.price.recurring
+
+  if (!recurring) {
+    return null
+  }
+
+  if (recurring.interval_count === 1) {
+    return `/ ${recurring.interval}`
+  }
+
+  return `/ ${recurring.interval_count} ${recurring.interval}s`
 }
 
 async function updateOrganizationRepositoryEntitlements({
@@ -476,7 +735,7 @@ app.post("/webhooks/stripe", async (c) => {
   let event: Stripe.Event
 
   try {
-    event = stripe.webhooks.constructEvent(
+    event = await stripe.webhooks.constructEventAsync(
       payload,
       signature,
       env.STRIPE_WEBHOOK_SECRET
@@ -496,6 +755,7 @@ app.post("/webhooks/stripe", async (c) => {
 
   try {
     const result = await db.transaction(async (tx) => {
+      const notifications: BillingNotification[] = []
       const [processedEvent] = await tx
         .insert(stripeWebhookEvents)
         .values({
@@ -507,7 +767,7 @@ app.post("/webhooks/stripe", async (c) => {
         .returning({ id: stripeWebhookEvents.id })
 
       if (!processedEvent) {
-        return { duplicate: true }
+        return { duplicate: true, notifications }
       }
 
       if (event.type === "checkout.session.completed") {
@@ -522,6 +782,12 @@ app.post("/webhooks/stripe", async (c) => {
             eventCreatedAt,
             subscription,
           })
+          notifications.push({
+            eventType: "purchase_confirmation",
+            fallbackRecipientEmail:
+              session.customer_details?.email ?? session.customer_email ?? null,
+            subscription,
+          })
         }
       }
 
@@ -530,15 +796,40 @@ app.post("/webhooks/stripe", async (c) => {
         event.type === "customer.subscription.updated" ||
         event.type === "customer.subscription.deleted"
       ) {
+        const subscription = event.data.object as Stripe.Subscription
+
         await syncStripeSubscription({
           db: tx,
           eventCreatedAt,
-          subscription: event.data.object as Stripe.Subscription,
+          subscription,
         })
+
+        if (
+          event.type === "customer.subscription.updated" &&
+          subscription.cancel_at_period_end
+        ) {
+          notifications.push({
+            eventType: "cancellation_confirmation",
+            fallbackRecipientEmail: null,
+            subscription,
+          })
+        }
       }
 
-      return { duplicate: false }
+      return { duplicate: false, notifications }
     })
+
+    await Promise.all(
+      result.notifications.map((notification) =>
+        sendBillingNotification({
+          appUrl: env.APP_URL,
+          db,
+          emailFrom: env.EMAIL_FROM,
+          notification,
+          resendApiKey: env.RESEND_API_KEY,
+        })
+      )
+    )
 
     return c.json({ duplicate: result.duplicate, event: event.type, ok: true })
   } catch (error) {

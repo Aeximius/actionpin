@@ -4,6 +4,9 @@ primary_region = "fra"
 [build]
   dockerfile = "Dockerfile.api"
 
+[deploy]
+  release_command = "pnpm --filter @workspace/db db:migrate"
+
 [env]
   NODE_ENV = "production"
   PORT = "4000"

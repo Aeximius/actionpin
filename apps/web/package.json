@@ -19,6 +19,7 @@
     "@tanstack/react-query": "^5.100.9",
     "@tanstack/react-table": "^8.21.3",
     "@workspace/ai": "workspace:*",
+    "@workspace/billing": "workspace:*",
     "@workspace/db": "workspace:^",
     "@workspace/github": "workspace:*",
     "@workspace/queue": "workspace:*",

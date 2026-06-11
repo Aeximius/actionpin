@@ -575,6 +575,10 @@ export const subscriptions = pgTable(
     stripePriceId: text("stripe_price_id"),
     plan: planEnum("plan").notNull(),
     status: billingStatusEnum("status").notNull(),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    cancelAt: timestamp("cancel_at", {
+      withTimezone: true,
+    }),
     currentPeriodEnd: timestamp("current_period_end", {
       withTimezone: true,
     }).notNull(),
@@ -592,6 +596,32 @@ export const subscriptions = pgTable(
     uniqueIndex("subscriptions_stripe_subscription_id_idx").on(
       table.stripeSubscriptionId
     ),
+  ]
+)
+
+export const billingEmailEvents = pgTable(
+  "billing_email_events",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    stripeSubscriptionId: text("stripe_subscription_id").notNull(),
+    eventType: text("event_type").notNull(),
+    sentTo: text("sent_to").notNull(),
+    status: text("status").notNull().default("pending"),
+    errorMessage: text("error_message"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("billing_email_events_subscription_type_idx").on(
+      table.stripeSubscriptionId,
+      table.eventType
+    ),
+    index("billing_email_events_organization_idx").on(table.organizationId),
   ]
 )
 
